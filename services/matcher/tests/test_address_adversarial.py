@@ -154,7 +154,7 @@ def test_review_first_experiment_routes_new_false_autos_to_human_review(
     assert guard["projectedReviewEntityRows"] == 1
 
 
-def test_review_first_experiment_does_not_claim_to_fix_preexisting_false_autos() -> None:
+def test_review_first_preserves_baseline_false_autos() -> None:
     report = by_key()["same_name_unrelated"]
     guard = report["reviewFirstExperiment"]
     assert report["baselineWrongAutoMatches"] == 1
