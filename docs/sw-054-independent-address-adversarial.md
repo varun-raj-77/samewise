@@ -31,6 +31,20 @@ The same-name-unrelated scenario also yields an incorrect automatic match in the
 
 A legitimate same-location rebrand was recovered, and relocated entities, mismatched street names/cities, or missing locality did not gain an address-only candidate in these targeted cases. This does **not** offset the safety failures.
 
+## Evaluation-only review-first safeguard experiment
+
+The next test applies a deliberately conservative **post-hoc audit policy**: an automatic identity link is eligible to remain automatic only if it was already automatic under the unchanged baseline candidate set **and** remains automatic after the hypothetical address-rescue pass. Every newly automatic pair is counted as a proposed human-review item, irrespective of whether its synthetic truth label is positive or negative.
+
+The post-hoc audit measures, but **does not write**, revised auto and review counts. It cannot claim that the product's actual review queue, assignment state, `onlyB` projection, or export is already correct under this policy.
+
+- In the four previously identified false-auto counterexamples, newly incorrect automatic pairs must be held for review instead of becoming silent confirmed identities.
+- The same conservative rule also withholds genuine rebrand recoveries from auto-match; their expected reviewer workload must be reported rather than hidden.
+- A baseline false automatic match **remains a false automatic match** when it satisfies the unchanged baseline policy. The experiment does not repair existing matcher precision.
+- Rescued pairs removed by the production alternative cutoff still cannot reach human review; SW-053's visibility gap needs separate investigation.
+- The guard does not introduce a new model, relaxed thresholds, or a production API. No source data, human label, field survivorship or stored run is changed.
+
+This is a necessary safety-direction experiment, **not a shippable implementation**. Before any production blocker, the auto eligibility gate needs to live inside the versioned matcher/assignment pipeline, recalculate authoritative projections, and be evaluated on held-out hard negatives and full review flows.
+
 ## Release decision gate — not safe to activate automatically
 
 Address-only candidate admission must not implicitly qualify a proposed pair for auto-match merely because its name is somewhat similar and its street and city agree. These are plausible recurring business patterns, not exotic catastrophes.
