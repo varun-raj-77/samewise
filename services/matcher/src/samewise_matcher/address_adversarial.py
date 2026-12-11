@@ -260,6 +260,21 @@ def evaluate_adversarial_scenario(
     combined_auto = autos(combined_result)
     added_auto = combined_auto - base_auto
     false_added_auto = added_auto - truth
+
+    # Hypothetical review-first safety boundary: no pair may newly become an
+    # automatic match merely because the address probe admitted it. Retaining
+    # only auto decisions independently supported by the baseline is stricter
+    # than checking one blocker ID. This does NOT rewrite product run state.
+    retained_auto = base_auto & combined_auto
+    held_for_review = combined_auto - retained_auto
+    combined_review_rows = {
+        item.aRowId for item in combined_result.candidates
+        if item.rank == 1 and item.band == "needs_review"
+    }
+    guard_review_rows = combined_review_rows | {
+        a_id for a_id, _ in held_for_review
+    }
+
     scored_by_pair = {
         (item.aRowId, item.bRowId): item.matchScore for item in added_scored
     }
@@ -280,6 +295,19 @@ def evaluate_adversarial_scenario(
         "baselineWrongAutoMatches": len(base_auto - truth),
         "combinedWrongAutoMatches": len(combined_auto - truth),
         "newWrongAutoMatches": len(false_added_auto),
+        "reviewFirstExperiment": {
+            "policyVersion": "review-first-experiment-v0.1.0",
+            "baselineSupportedAutoPairsRetained": len(retained_auto),
+            "baselineWrongAutoPairsStillPresent": len(retained_auto - truth),
+            "newWrongAutoPairs": len((retained_auto - base_auto) - truth),
+            "currentAutoPairsHeldForReview": len(held_for_review),
+            "trueAutoPairsHeldForReview": len(held_for_review & truth),
+            "falseAutoPairsHeldForReview": len(held_for_review - truth),
+            "currentReviewEntityRows": len(combined_review_rows),
+            "projectedReviewEntityRows": len(guard_review_rows),
+            "additionalReviewEntityRows": len(guard_review_rows - combined_review_rows),
+            "scope": "post-hoc evaluation only; not authoritative run state",
+        },
         "newWrongAutoPairScores": [
             {"aRowId": a, "bRowId": b, "score": scored_by_pair.get((a, b))}
             for a, b in sorted(false_added_auto)
