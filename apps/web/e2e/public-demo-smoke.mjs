@@ -195,6 +195,8 @@ try {
   await page.getByRole("button", { name: "Start new reconciliation" }).click();
   await page.getByRole("heading", { name: "Upload datasets" }).waitFor();
   await page.getByRole("button", { name: "Dataset A CSV", exact: true }).setInputFiles(sourceA);
+  check("an unuploaded CSV selection activates navigation protection",
+    !await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))));
   await page.getByRole("button", { name: "Try sample data" }).click();
   await page.getByRole("dialog", { name: "Replace your selected files with the sample datasets?" }).waitFor();
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -236,6 +238,8 @@ try {
   check("lost upload acknowledgement checked the original run without retrying either immutable upload",
     JSON.stringify(recovery.map(({ method, side }) => [method, side])) ===
       JSON.stringify([["POST", "A"], ["POST", "B"], ["GET", null]]));
+  check("the authoritative uploaded pair clears the pending-file navigation warning",
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))));
   await page.getByRole("button", { name: "Set up matching" }).click();
   await page.getByRole("heading", { name: "Set up matching." }).waitFor();
   check("matching setup can continue on the recovered source pair", true);
