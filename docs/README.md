@@ -15,6 +15,7 @@
 - [SW-051 semantic miss diagnostics](sw-051-semantic-miss-diagnostics.md): keep candidate-recall failures inspectable across confirmed semantic mapping families.
 - [SW-052 address-rescue benchmark](sw-052-address-location-probe.md): measure the candidate-recall and review-volume tradeoff from hypothetical address-only passes.
 - [SW-053 downstream matcher audit](sw-053-downstream-decision-audit.md): measure which recovered true pairs survive scoring and appear in identity review.
+- [SW-054 independent address adversarial cases](sw-054-independent-address-adversarial.md): falsify automatic identity assumptions with unrelated tenants, moved offices and conflicting regions.
 - [Social preview](assets/social-preview.png): GitHub-ready image; [editable SVG source](assets/social-preview.svg). Render with `node scripts/render-social-preview.mjs` after setting `SAMEWISE_RUNTIME_NODE_MODULES` to the existing Playwright module directory.
 
 ## Design decisions

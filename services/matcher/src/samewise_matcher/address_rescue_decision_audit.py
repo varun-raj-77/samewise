@@ -168,6 +168,19 @@ def run_decision_audit(
         if (c.aRowId, c.bRowId) in fixture.truth_pairs
     }
     rescued_truth = added_pairs & fixture.truth_pairs
+
+    # Conservative hypothetical guard: keep only pairs that already qualified
+    # for auto-match with baseline evidence. All newly automatic pairs would
+    # need a reviewer, even if their synthetic truth label is positive.
+    guard_auto = baseline_auto & combined_auto
+    held_for_review = combined_auto - guard_auto
+    existing_review_rows = {
+        item.aRowId for item in combined_result.candidates
+        if item.rank == 1 and item.band == "needs_review"
+    }
+    projected_review_rows = existing_review_rows | {
+        a_id for a_id, _ in held_for_review
+    }
     return {
         "auditVersion": AUDIT_VERSION,
         "fixtureSha256": fixture.fingerprint,
@@ -180,6 +193,26 @@ def run_decision_audit(
         "evaluationOnlyEvidenceMarker": PROBE_BLOCKER_LABEL,
         "baseline": baseline,
         "withAddressProbe": combined,
+        "reviewFirstExperiment": {
+            "policyVersion": "review-first-experiment-v0.1.0",
+            "baselineSupportedAutoPairsRetained": len(guard_auto),
+            "baselineWrongAutoPairsStillPresent": len(
+                guard_auto - fixture.truth_pairs
+            ),
+            "currentAutoPairsHeldForReview": len(held_for_review),
+            "trueAutoPairsHeldForReview": len(
+                held_for_review & fixture.truth_pairs
+            ),
+            "falseAutoPairsHeldForReview": len(
+                held_for_review - fixture.truth_pairs
+            ),
+            "currentReviewEntityRows": len(existing_review_rows),
+            "projectedReviewEntityRows": len(projected_review_rows),
+            "additionalReviewEntityRows": len(
+                projected_review_rows - existing_review_rows
+            ),
+            "scope": "post-hoc evaluation only; product state unchanged",
+        },
         "delta": {
             "additionalCandidatePairs": len(added_pairs),
             "truePairsNewlyGenerated": len(

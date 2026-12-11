@@ -87,3 +87,22 @@ def test_1k_default_probe_exposes_truth_lost_in_review_alternative_cutoff() -> N
     assert strict_delta["preexistingDisplayedTruePairsDisplaced"] == 0
     assert default["withAddressProbe"]["incorrectAutoMatchedPairs"] == 0
     assert default["delta"]["newlyAutoMatchedFalsePairs"] == 0
+
+@pytest.mark.parametrize("cap", [4, 100])
+def test_review_first_guard_trades_new_automatic_links_for_human_review(
+    cap: int,
+) -> None:
+    report = run_decision_audit(1000, max_bucket_pair_count=cap)
+    guard = report["reviewFirstExperiment"]
+    assert guard["policyVersion"] == "review-first-experiment-v0.1.0"
+    assert guard["baselineSupportedAutoPairsRetained"] == (
+        report["baseline"]["autoMatchedPairs"]
+    )
+    assert guard["baselineWrongAutoPairsStillPresent"] == 0
+    assert guard["currentAutoPairsHeldForReview"] == 176
+    assert guard["trueAutoPairsHeldForReview"] == 176
+    assert guard["falseAutoPairsHeldForReview"] == 0
+    assert guard["additionalReviewEntityRows"] == 176
+    assert guard["projectedReviewEntityRows"] == (
+        guard["currentReviewEntityRows"] + 176
+    )
