@@ -316,8 +316,10 @@ describe("Samewise vertical slice", () => {
     render(<App initialRun={empty} initialScreen="upload" />);
     fireEvent.change(screen.getByLabelText("Dataset A CSV"), { target: { files: [new File([new Uint8Array(2 * 1024 * 1024)], "at-limit.csv", { type: "text/csv" })] } });
     fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [new File(["id\n2"], "small.csv", { type: "text/csv" })] } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Upload & profile" }));
     expect(await screen.findByRole("heading", { name: "Your files are ready." })).toBeInTheDocument();
+    expect(mappingLeaveWouldWarn()).toBe(false);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
       "/api/runs/run-1/datasets/A", "/api/runs/run-1/datasets/B",
     ]);
@@ -334,6 +336,7 @@ describe("Samewise vertical slice", () => {
     expect(screen.getByRole("button", { name: "Upload & profile" })).toBeEnabled();
     expect(screen.getByText("a.csv")).toBeInTheDocument();
     expect(screen.getByText("b.csv")).toBeInTheDocument();
+    expect(mappingLeaveWouldWarn()).toBe(true);
   });
 
   it("guards sample loading synchronously against a double click", () => {
