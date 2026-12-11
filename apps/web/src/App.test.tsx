@@ -996,6 +996,37 @@ describe("Samewise vertical slice", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("tracks all meaningful match-setup edits and clears the warning after each reversal", () => {
+    const configured = { ...mapping, semanticFamily: "name_or_title" as const };
+    render(<App initialRun={runView({
+      stage: "mapping", mappings: [configured, comparison],
+    })} initialScreen="mapping" />);
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    const fields = [
+      { label: "Mapping label", changed: "Different display name", original: configured.label },
+      { label: "Dataset A column", changed: "status", original: "name" },
+      { label: "Dataset B column", changed: "status", original: "organization" },
+      { label: "Field type", changed: "geography", original: "name_or_title" },
+      { label: "Normalizer", changed: "email", original: "text" },
+    ];
+    for (const field of fields) {
+      const control = screen.getAllByLabelText(field.label)[0]!;
+      fireEvent.change(control, { target: { value: field.changed } });
+      expect(mappingLeaveWouldWarn()).toBe(true);
+      expect(screen.getByText("Unsaved match setup")).toBeInTheDocument();
+      fireEvent.change(control, { target: { value: field.original } });
+      expect(mappingLeaveWouldWarn()).toBe(false);
+      expect(screen.queryByText("Unsaved match setup")).not.toBeInTheDocument();
+    }
+    for (const label of ["Use to match", "Keep in result"]) {
+      const control = screen.getAllByLabelText(label)[0]!;
+      fireEvent.click(control);
+      expect(mappingLeaveWouldWarn()).toBe(true);
+      fireEvent.click(control);
+      expect(mappingLeaveWouldWarn()).toBe(false);
+    }
+  });
+
   it.each(["nothing changed during save", "newer local edit"] as const)(
     "reconciles the normalized save acknowledgement with %s", async (scenario) => {
       const original: RunSummary["mappings"][number] = { ...mapping };
