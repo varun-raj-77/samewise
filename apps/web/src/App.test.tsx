@@ -1037,7 +1037,7 @@ describe("Samewise vertical slice", () => {
       initialScreen="mapping" />);
     const fieldType = screen.getAllByLabelText("Field type")[0]!;
     expect(fieldType).toHaveValue("");
-    expect(screen.getByRole("option", { name: "Legacy inference (no confirmed type)" })).toBeInTheDocument();
+    expect(fieldType).toHaveDisplayValue("Legacy inference (no confirmed type)");
     expect(mappingLeaveWouldWarn()).toBe(false);
     fireEvent.change(fieldType, { target: { value: "name_or_title" } });
     expect(mappingLeaveWouldWarn()).toBe(true);
