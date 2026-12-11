@@ -166,20 +166,22 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
   const mobileMenuButton = useRef<HTMLButtonElement>(null);
   const mobileMenuDialog = useRef<HTMLDialogElement>(null);
   const hasUnuploadedSelections = Boolean((fileA && !run?.datasets.A) || (fileB && !run?.datasets.B));
+  // A selected CSV exists only in this browser until upload succeeds.
+  const hasUnsavedLocalWork = hasUnsavedMappings || hasUnuploadedSelections;
   const adoptConfirmedMappings = useCallback((mappings: ManualMapping[]) => {
     serverConfirmedMappings.current = mappings;
     setSavedMappingKey(mappingDraftKey(mappings));
   }, []);
 
   useEffect(() => {
-    if (!hasUnsavedMappings) return;
+    if (!hasUnsavedLocalWork) return;
     function warnOnLeave(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
     window.addEventListener("beforeunload", warnOnLeave);
     return () => window.removeEventListener("beforeunload", warnOnLeave);
-  }, [hasUnsavedMappings]);
+  }, [hasUnsavedLocalWork]);
 
   useEffect(() => {
     if (initialRun) return;
