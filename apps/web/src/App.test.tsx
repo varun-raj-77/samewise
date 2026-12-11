@@ -1030,6 +1030,25 @@ describe("Samewise vertical slice", () => {
     }
   });
 
+  it("treats missing legacy semantic type and explicit unknown as distinct, reversible choices", () => {
+    const legacy: RunSummary["mappings"][number] = { ...mapping };
+    delete legacy.semanticFamily;
+    render(<App initialRun={runView({ stage: "mapping", mappings: [legacy, comparison] })}
+      initialScreen="mapping" />);
+    const fieldType = screen.getAllByLabelText("Field type")[0]!;
+    expect(fieldType).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Legacy inference (no confirmed type)" })).toBeInTheDocument();
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(fieldType, { target: { value: "name_or_title" } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.change(fieldType, { target: { value: "" } });
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(fieldType, { target: { value: "unknown" } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.change(fieldType, { target: { value: "" } });
+    expect(mappingLeaveWouldWarn()).toBe(false);
+  });
+
   it.each(["nothing changed during save", "newer local edit"] as const)(
     "reconciles the normalized save acknowledgement with %s", async (scenario) => {
       const original: RunSummary["mappings"][number] = { ...mapping };
