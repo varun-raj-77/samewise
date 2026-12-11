@@ -129,3 +129,35 @@ def test_new_address_only_pairs_can_be_wrong_auto_matches(
     assert report["probeOnlyFalsePairs"] == 1
     assert report["newWrongAutoMatches"] == 1
     assert report["newWrongAutoPairScores"][0]["score"] >= minimum_score
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "unrelated_tenant_false_auto",
+        "previous_tenant_successor",
+        "same_city_different_state",
+        "shared_address_b_with_no_counterpart",
+    ],
+)
+def test_review_first_experiment_routes_new_false_autos_to_human_review(
+    scenario: str,
+) -> None:
+    report = by_key()[scenario]
+    assert report["newWrongAutoMatches"] == 1
+    guard = report["reviewFirstExperiment"]
+    assert guard["policyVersion"] == "review-first-experiment-v0.1.0"
+    assert guard["newWrongAutoPairs"] == 0
+    assert guard["baselineWrongAutoPairsStillPresent"] == 0
+    assert guard["falseAutoPairsHeldForReview"] == 1
+    assert guard["currentAutoPairsHeldForReview"] == 1
+    assert guard["additionalReviewEntityRows"] == 1
+    assert guard["projectedReviewEntityRows"] == 1
+
+
+def test_review_first_experiment_does_not_claim_to_fix_preexisting_false_autos() -> None:
+    report = by_key()["same_name_unrelated"]
+    guard = report["reviewFirstExperiment"]
+    assert report["baselineWrongAutoMatches"] == 1
+    assert guard["baselineWrongAutoPairsStillPresent"] == 1
+    assert guard["newWrongAutoPairs"] == 0
+    assert guard["currentAutoPairsHeldForReview"] == 0
