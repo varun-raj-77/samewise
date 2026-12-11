@@ -44,12 +44,73 @@ async function parseRun(response: Response): Promise<RunSummary> {
   return RunSummarySchema.parse(await response.json());
 }
 
-async function parseSuggestionResponse(response: Response): Promise<MappingSuggestionResponse> {
+async function recoverCompletedMatch(saved: RunSummary): Promise<RunSummary> {
+  // The mapping acknowledgement must show that any old match was cleared.
+  // A readback proves completion only on the exact immutable inputs and plan.
+  if (saved.stage === "mapping" && saved.summary === null && saved.mappings.some((mapping) => mapping.useForMatching)) {
+    try {
+      const observed = await parseRun(await fetch(`/api/runs/${encodeURIComponent(saved.runId)}`, { cache: "no-store" }));
+      const sameSources = (["A", "B"] as const).every((side) => {
+        const expected = saved.datasets[side];
+        const actual = observed.datasets[side];
+        return expected && actual && actual.datasetId === expected.datasetId && actual.sha256 === expected.sha256;
+      });
+      if (observed.runId === saved.runId
+        && ["results", "review", "resolution", "export"].includes(observed.stage)
+        && observed.summary && observed.matcherVersion && observed.matcherProvenance?.matcherVersion === observed.matcherVersion
+        && sameSources && observed.mappingVersion === saved.mappingVersion
+        // Both values are schema-parsed; compare the ordered field plan exactly.
+        && JSON.stringify(observed.mappings) === JSON.stringify(saved.mappings)) {
+        return observed;
+      }
+    } catch { /* Keep the acknowledged mapping state and report uncertain completion. */ }
+  }
+  throw new Error("Mapping setup was saved, but Samewise could not confirm new results. Refresh this reconciliation before trying again.");
+}
+
+async function requestMatchResult(saved: RunSummary): Promise<RunSummary> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/runs/${encodeURIComponent(saved.runId)}/match`, { method: "POST" });
+  } catch {
+    return recoverCompletedMatch(saved);
+  }
+  // An explicit error response remains an error; only an interrupted or
+  // unreadable acknowledgement calls for a passive readback.
+  if (!response.ok) return parseRun(response);
+  try {
+    return await parseRun(response);
+  } catch {
+    return recoverCompletedMatch(saved);
+  }
+}
+
+async function savedSourcePairMatches(run: RunSummary, aFile: File, bFile: File): Promise<boolean> {
+  const savedA = run.datasets.A;
+  const savedB = run.datasets.B;
+  if (!savedA || !savedB || !globalThis.crypto?.subtle) return false;
+  try {
+    const hashFile = async (file: File) => Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
+    const [hashA, hashB] = await Promise.all([hashFile(aFile), hashFile(bFile)]);
+    return hashA === savedA.sha256 && hashB === savedB.sha256;
+  } catch {
+    return false;
+  }
+}
+
+async function parseSuggestionResponse(response: Response, runId: string): Promise<MappingSuggestionResponse> {
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null;
     throw new Error(payload?.error?.message ?? "AI suggestions unavailable. You can continue mapping columns manually.");
   }
-  return MappingSuggestionResponseSchema.parse(await response.json());
+  const result = MappingSuggestionResponseSchema.parse(await response.json());
+  if (result.proposal.runId !== runId) {
+    throw new Error("The recommendations did not match this reconciliation. Refresh them or continue mapping manually.");
+  }
+  return result;
 }
 
 export function App({ initialRun, initialScreen }: AppProps = {}) {
@@ -70,12 +131,15 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
   const [error, setError] = useState<string | null>(null);
   const [confirmNewRun, setConfirmNewRun] = useState(false);
   const [confirmSampleReplacement, setConfirmSampleReplacement] = useState(false);
+  const [confirmRematch, setConfirmRematch] = useState(false);
   const [usingSampleData, setUsingSampleData] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const uploadInFlight = useRef(false);
   const sampleInFlight = useRef(false);
   const newRunInFlight = useRef(false);
   const downloadInFlight = useRef(false);
+  const matchInFlight = useRef(false);
+  const suggestionScope = useRef<symbol | null>(null);
   // Track deliberate draft removals separately from server-accepted suggestions.
   const removedMappingIds = useRef(new Set<string>());
   const serverConfirmedMappings = useRef<ManualMapping[]>(initialRun?.mappings ?? []);
@@ -86,6 +150,9 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
   const sampleButton = useRef<HTMLButtonElement>(null);
   const sampleDialog = useRef<HTMLDialogElement>(null);
   const cancelSampleButton = useRef<HTMLButtonElement>(null);
+  const matchButton = useRef<HTMLButtonElement>(null);
+  const rematchDialog = useRef<HTMLDialogElement>(null);
+  const cancelRematchButton = useRef<HTMLButtonElement>(null);
   const mobileMenuButton = useRef<HTMLButtonElement>(null);
   const mobileMenuDialog = useRef<HTMLDialogElement>(null);
   const hasUnuploadedSelections = Boolean((fileA && !run?.datasets.A) || (fileB && !run?.datasets.B));
@@ -134,6 +201,16 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
   }, [confirmSampleReplacement]);
 
   useEffect(() => {
+    const dialog = rematchDialog.current;
+    if (!confirmRematch || !dialog) return;
+    if (!dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+    cancelRematchButton.current?.focus();
+  }, [confirmRematch]);
+
+  useEffect(() => {
     const dialog = mobileMenuDialog.current;
     if (!dialog) return;
     if (mobileMenuOpen && !dialog.open) {
@@ -176,11 +253,29 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Samewise could not complete that request.";
       try {
-        const synchronized = await parseRun(await fetch(`/api/runs/${run.runId}`));
+        const synchronized = await parseRun(await fetch(`/api/runs/${encodeURIComponent(run.runId)}`));
+        if (synchronized.runId !== run.runId) throw new Error("Upload recovery returned a different run.");
         latestAuthoritativeRun = synchronized;
         setRun(synchronized);
       } catch {
         setRun(latestAuthoritativeRun);
+      }
+      const recovered = latestAuthoritativeRun;
+      if (recovered.datasets.A && recovered.datasets.B) {
+        setDraftMappings(recovered.mappings);
+        serverConfirmedMappings.current = recovered.mappings;
+        // Both slots can be filled even if our second response was lost, or
+        // a different browser tab saved its own bytes first. Do not conflate them.
+        if (await savedSourcePairMatches(recovered, aFile, bFile)) {
+          setUsingSampleData(samplePair);
+          setError(null);
+          setScreen(recovered.stage === "upload" ? "profile" : recovered.stage);
+        } else {
+          setUsingSampleData(false);
+          setError("Both datasets are already saved for this run but could not be verified against the selected files. Inspect the saved datasets or start a new reconciliation.");
+          setScreen("upload");
+        }
+        return;
       }
       setUsingSampleData(false);
       setError(latestAuthoritativeRun.datasets.A || latestAuthoritativeRun.datasets.B
@@ -290,6 +385,8 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     setConfirmNewRun(false); setBusy(true); setError(null);
     try {
       const freshRun = await parseRun(await fetch("/api/runs", { method: "POST" }));
+      suggestionScope.current = null;
+      setSuggestionsLoading(false);
       setRun(freshRun); setFileA(null); setFileB(null); setDraftMappings([]);
       removedMappingIds.current.clear(); serverConfirmedMappings.current = [];
       setMappingProposal(null); setSuggestionNotice(null); setSelectedCandidateId(null);
@@ -311,31 +408,55 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     setDraftMappings([...draftMappings, { mappingId: `mapping-${crypto.randomUUID()}`, label: aColumn.replaceAll("_", " "), aColumn, bColumn, useForMatching: true, includeInMerge: true, normalizer: "text", semanticFamily: "unknown" }]);
   }
 
-  async function requestSuggestions() {
-    if (!run) return;
+  async function withSuggestionScope(
+    work: (runId: string, isCurrent: () => boolean) => Promise<void>,
+    fallback: string,
+  ) {
+    if (!run || busy || newRunInFlight.current || suggestionScope.current !== null) return;
+    const scope = Symbol();
+    suggestionScope.current = scope;
+    const isCurrent = () => suggestionScope.current === scope;
     setSuggestionsLoading(true); setSuggestionNotice(null);
     try {
-      const response = await parseSuggestionResponse(await fetch(`/api/runs/${run.runId}/mapping-suggestions`, { method: "POST" }));
+      await work(run.runId, isCurrent);
+    } catch (caught) {
+      if (isCurrent()) setSuggestionNotice(caught instanceof Error ? caught.message : fallback);
+    } finally {
+      if (isCurrent()) {
+        suggestionScope.current = null;
+        setSuggestionsLoading(false);
+      }
+    }
+  }
+
+  async function requestSuggestions() {
+    await withSuggestionScope(async (runId, isCurrent) => {
+      const response = await parseSuggestionResponse(
+        await fetch(`/api/runs/${encodeURIComponent(runId)}/mapping-suggestions`, { method: "POST" }),
+        runId,
+      );
+      if (!isCurrent()) return;
       setMappingProposal(response.proposal);
       serverConfirmedMappings.current = response.confirmedMappings;
       setDraftMappings((current) => mergeConfirmedMappings(current, response.confirmedMappings, removedMappingIds.current));
-    } catch (caught) {
-      setSuggestionNotice(caught instanceof Error ? caught.message : "AI suggestions unavailable. You can continue mapping columns manually.");
-    } finally { setSuggestionsLoading(false); }
+    }, "AI suggestions unavailable. You can continue mapping columns manually.");
   }
 
   async function useRecommendedSetup() {
-    if (!run || !mappingProposal) return;
-    setSuggestionsLoading(true); setSuggestionNotice(null);
-    try {
+    if (!mappingProposal) return;
+    await withSuggestionScope(async (runId, isCurrent) => {
       let applied = 0;
       for (const suggestion of mappingProposal.suggestions.filter((item) => item.status === "pending")) {
+        if (!isCurrent() || newRunInFlight.current) return;
         // A prior PATCH may have committed even if its response was lost.
         if (serverConfirmedMappings.current.some((mapping) =>
           mapping.aColumn === suggestion.leftColumn && mapping.bColumn === suggestion.rightColumn)) continue;
-        const latest = await parseSuggestionResponse(await fetch(`/api/runs/${run.runId}/mapping-suggestions/${suggestion.suggestionId}`, {
-          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "accept" }),
-        }));
+        const latest = await parseSuggestionResponse(await fetch(
+          `/api/runs/${encodeURIComponent(runId)}/mapping-suggestions/${encodeURIComponent(suggestion.suggestionId)}`, {
+            method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "accept" }),
+          },
+        ), runId);
+        if (!isCurrent()) return;
         serverConfirmedMappings.current = latest.confirmedMappings;
         setMappingProposal(latest.proposal);
         setDraftMappings((current) => mergeConfirmedMappings(current, latest.confirmedMappings, removedMappingIds.current));
@@ -344,18 +465,41 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
       setSuggestionNotice(applied
         ? "Recommended setup added without replacing manual mappings. Inspect or adjust before matching."
         : "Existing confirmed mappings are already available. Your manual mappings were preserved.");
-    } catch (caught) {
-      setSuggestionNotice(caught instanceof Error ? caught.message : "The recommended setup could not be applied. Manual setup remains available.");
-    } finally { setSuggestionsLoading(false); }
+    }, "The recommended setup could not be applied. Manual setup remains available.");
+  }
+
+  function requestMatch() {
+    if (!run || busy || suggestionScope.current !== null || matchInFlight.current) return;
+    if (run.summary) setConfirmRematch(true);
+    else void saveAndRun();
+  }
+
+  function cancelRematch() {
+    setConfirmRematch(false);
+    queueMicrotask(() => matchButton.current?.focus());
   }
 
   async function saveAndRun() {
-    if (!run) return;
+    if (!run || busy || suggestionScope.current !== null || matchInFlight.current) return;
     if (!draftMappings.some((mapping) => mapping.useForMatching)) { setError("Choose at least one field Samewise can use to look for the same record."); return; }
-    await action(async () => {
-      const mapped = await parseRun(await fetch(`/api/runs/${run.runId}/mappings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mappings: draftMappings }) }));
-      return parseRun(await fetch(`/api/runs/${mapped.runId}/match`, { method: "POST" }));
-    }, "results");
+    matchInFlight.current = true;
+    setConfirmRematch(false);
+    const runId = encodeURIComponent(run.runId);
+    try {
+      await action(async () => {
+        const mapped = await parseRun(await fetch(`/api/runs/${runId}/mappings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mappings: draftMappings }) }));
+        if (mapped.runId !== run.runId) throw new Error("Saved mappings did not match this reconciliation.");
+        // A successful mapping replacement has already cleared the old result,
+        // even if the following match request fails.
+        setRun(mapped);
+        serverConfirmedMappings.current = mapped.mappings;
+        const result = await requestMatchResult(mapped);
+        if (result.runId !== run.runId) throw new Error("Match results did not match this reconciliation.");
+        return result;
+      }, "results");
+    } finally {
+      matchInFlight.current = false;
+    }
   }
 
   // A 409 means another action may have changed the run. Reload the
@@ -443,9 +587,30 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
   const currentStepIndex = Math.max(0, STEPS.findIndex((item) => item.screens.includes(screen)));
   const reviewComplete = Boolean(run?.summary && run.reviewProgress.remaining === 0 && run.reviewProgress.deferred === 0);
   const mergeComplete = reviewComplete && Boolean(run?.trustedExportReadiness.ready);
+  const auditAvailable = Boolean(run?.summary);
   const currentStep = STEPS[currentStepIndex] ?? STEPS[0]!;
-  const stepState = (step: (typeof STEPS)[number], index: number) => step.id === "review" && reviewComplete ? "complete" : step.id === "resolution" && mergeComplete ? "complete" : step.id === "resolution" && !reviewComplete ? "upcoming" : step.id === "resolution" && reviewComplete && screen !== "resolution" ? "next" : step.id === "export" && !mergeComplete ? "upcoming" : step.id === "export" && mergeComplete && screen !== "export" ? "next" : step.screens.includes(screen) ? "active" : index < currentStepIndex ? "complete" : "upcoming";
-  const canOpenStep = (step: (typeof STEPS)[number]) => step.id === "upload" || step.id === "mapping" && Boolean(run?.datasets.A && run.datasets.B) || step.id === "review" && Boolean(run?.summary) || step.id === "resolution" && reviewComplete || step.id === "export" && mergeComplete;
+  const currentStepLabel = screen === "export" && auditAvailable && !mergeComplete ? "Audit files" : currentStep.label;
+  const stepState = (step: (typeof STEPS)[number], index: number) => {
+    if (step.id === "export") {
+      if (auditAvailable && screen === "export") return "active";
+      if (mergeComplete) return "next";
+      return auditAvailable ? "audit" : "upcoming";
+    }
+    if (step.id === "review" && reviewComplete) return "complete";
+    if (step.id === "resolution") {
+      if (mergeComplete) return "complete";
+      if (!reviewComplete) return "upcoming";
+      if (screen !== "resolution") return "next";
+    }
+    return step.screens.includes(screen) ? "active" : index < currentStepIndex ? "complete" : "upcoming";
+  };
+  const stepStatusLabel = { active: "Current step", complete: "Completed", next: "Ready",
+    audit: "Audit files available", upcoming: "Not yet available" };
+  const canOpenStep = (step: (typeof STEPS)[number]) =>
+    step.id === "upload"
+    || (step.id === "mapping" && Boolean(run?.datasets.A && run.datasets.B))
+    || ((step.id === "review" || step.id === "export") && auditAvailable)
+    || (step.id === "resolution" && reviewComplete);
   const navigateFromMobileMenu = (next: Screen) => { setMobileMenuOpen(false); setScreen(next); };
   const closeMobileMenu = () => { setMobileMenuOpen(false); queueMicrotask(() => mobileMenuButton.current?.focus()); };
 
@@ -463,25 +628,25 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     </aside>
     <header className="mobile-header">
       <div className="mobile-topbar"><div className="brand"><span className="mark">S</span><strong>Samewise</strong></div><button ref={mobileMenuButton} type="button" className="mobile-menu-button" aria-haspopup="dialog" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)}>Menu</button></div>
-      <div className="mobile-progress" aria-label={screen === "evaluation" ? "Advanced, Matching quality" : `Step ${currentStepIndex + 1} of ${STEPS.length}, ${currentStep.label}`}><small>{screen === "evaluation" ? "Advanced" : `Step ${currentStepIndex + 1} of ${STEPS.length}`}</small><strong>{screen === "evaluation" ? "Matching quality" : currentStep.label}</strong></div>
+      <div className="mobile-progress" aria-label={screen === "evaluation" ? "Advanced, Matching quality" : `Step ${currentStepIndex + 1} of ${STEPS.length}, ${currentStepLabel}`}><small>{screen === "evaluation" ? "Advanced" : `Step ${currentStepIndex + 1} of ${STEPS.length}`}</small><strong>{screen === "evaluation" ? "Matching quality" : currentStepLabel}</strong></div>
     </header>
     <main className={screen === "evaluation" ? "workspace evaluation-layout" : "workspace"}>
       <section className={screen === "review" ? "content review-content" : "content"}>
         {error && <div className="error-banner" role="alert">{error}</div>}{busy && <div className="busy" aria-live="polite">Working…</div>}
-        {screen === "upload" && <section className="upload-screen" aria-labelledby="upload-title"><header className="page-heading"><h1 id="upload-title">Upload datasets</h1><p>Connect two sources that may describe the same entities.</p></header><div className="upload-privacy-notice" role="note" aria-label="Public demo data notice"><span aria-hidden="true">!</span><p><strong>Public demo — use non-sensitive CSVs.</strong> Uploaded records are processed on Samewise's server. This demo has no sign-in or guaranteed deletion schedule; avoid personal, confidential, or regulated data. Try the synthetic sample if you're exploring.</p></div>{run && (run.datasets.A || run.datasets.B) ? <section className="locked-sources" aria-labelledby="locked-sources-title"><h2 id="locked-sources-title">Source files are locked for this run</h2><p>Uploaded sources remain immutable. Start a new reconciliation to use different files; this run will remain unchanged.</p>{(!run.datasets.A || !run.datasets.B) && <div className="partial-source-recovery" aria-label="Finish source pair"><p role="status">Dataset {run.datasets.A ? "A" : "B"} is saved as <strong>{run.datasets.A?.originalFilename ?? run.datasets.B?.originalFilename}</strong>. Upload only the missing dataset to finish this reconciliation.</p>{!run.datasets.A && <><FilePicker key={`${run.runId}-recovery-A`} side="A" file={fileA} onChange={(file) => { setFileA(file); setUsingSampleData(false); setError(null); }} /><button className="primary" onClick={() => void uploadMissingSource("A")} disabled={busy}>Upload remaining Dataset A</button></>}{!run.datasets.B && <><FilePicker key={`${run.runId}-recovery-B`} side="B" file={fileB} onChange={(file) => { setFileB(file); setUsingSampleData(false); setError(null); }} /><button className="primary" onClick={() => void uploadMissingSource("B")} disabled={busy}>Upload remaining Dataset B</button></>}</div>}<button className="primary" onClick={requestNewReconciliation} disabled={busy}>New reconciliation</button></section> : <><section className="source-pair-panel" aria-label="Source pair"><header><div><span className="panel-kicker">Source pair</span><h2>Choose the datasets to reconcile</h2></div><span className="panel-meta">2 CSV files</span></header><div className="source-pair"><FilePicker key={`${run?.runId ?? "new"}-A`} side="A" file={fileA} onChange={(file) => { setFileA(file); setUsingSampleData(false); setError(null); }} /><div className="pair-relationship" aria-hidden="true"><span>→</span><small>paired with</small></div><FilePicker key={`${run?.runId ?? "new"}-B`} side="B" file={fileB} onChange={(file) => { setFileB(file); setUsingSampleData(false); setError(null); }} /></div><footer><p><strong>Original files remain unchanged.</strong><span>CSV · up to 2 MiB each</span></p><button className="primary" onClick={() => void upload()} disabled={busy}>Upload & profile <span aria-hidden="true">→</span></button></footer></section><section className="sample-data-callout" aria-labelledby="sample-data-title"><div><h2 id="sample-data-title">No data handy?</h2><p>Try Samewise with two small synthetic vendor datasets containing missing values, formatting differences, and a few uncertain matches.</p></div><div className="sample-data-actions"><button ref={sampleButton} className="secondary" onClick={requestSampleData} disabled={busy} aria-label="Try sample data">Try sample data</button><span>Want to inspect them first?</span><a href={SAMPLE_A_URL} download={SAMPLE_A_FILENAME} aria-label="Download sample Dataset A CSV">Download Dataset A</a><a href={SAMPLE_B_URL} download={SAMPLE_B_FILENAME} aria-label="Download sample Dataset B CSV">Download Dataset B</a></div></section></>}<ExportVerifierWorkspace /></section>}
+        {screen === "upload" && <section className="upload-screen" aria-labelledby="upload-title"><header className="page-heading"><h1 id="upload-title">Upload datasets</h1><p>Connect two sources that may describe the same entities.</p></header><div className="upload-privacy-notice" role="note" aria-label="Public demo data notice"><span aria-hidden="true">!</span><p><strong>Public demo — use non-sensitive CSVs.</strong> Uploaded records are processed on Samewise's server. This demo has no sign-in or guaranteed deletion schedule; avoid personal, confidential, or regulated data. Try the synthetic sample if you're exploring.</p></div>{run && (run.datasets.A || run.datasets.B) ? <section className="locked-sources" aria-labelledby="locked-sources-title"><h2 id="locked-sources-title">Source files are locked for this run</h2><p>Uploaded sources remain immutable. Start a new reconciliation to use different files; this run will remain unchanged.</p>{(!run.datasets.A || !run.datasets.B) && <div className="partial-source-recovery" aria-label="Finish source pair"><p role="status">Dataset {run.datasets.A ? "A" : "B"} is saved as <strong>{run.datasets.A?.originalFilename ?? run.datasets.B?.originalFilename}</strong>. Upload only the missing dataset to finish this reconciliation.</p>{!run.datasets.A && <><FilePicker key={`${run.runId}-recovery-A`} side="A" file={fileA} onChange={(file) => { setFileA(file); setUsingSampleData(false); setError(null); }} /><button className="primary" onClick={() => void uploadMissingSource("A")} disabled={busy}>Upload remaining Dataset A</button></>}{!run.datasets.B && <><FilePicker key={`${run.runId}-recovery-B`} side="B" file={fileB} onChange={(file) => { setFileB(file); setUsingSampleData(false); setError(null); }} /><button className="primary" onClick={() => void uploadMissingSource("B")} disabled={busy}>Upload remaining Dataset B</button></>}</div>}<div className="actions">{run.datasets.A && run.datasets.B && <button type="button" className="secondary" disabled={busy} onClick={() => { setError(null); setScreen("profile"); }}>Inspect saved datasets</button>}<button className="primary" onClick={requestNewReconciliation} disabled={busy}>New reconciliation</button></div></section> : <><section className="source-pair-panel" aria-label="Source pair"><header><div><span className="panel-kicker">Source pair</span><h2>Choose the datasets to reconcile</h2></div><span className="panel-meta">2 CSV files</span></header><div className="source-pair"><FilePicker key={`${run?.runId ?? "new"}-A`} side="A" file={fileA} onChange={(file) => { setFileA(file); setUsingSampleData(false); setError(null); }} /><div className="pair-relationship" aria-hidden="true"><span>→</span><small>paired with</small></div><FilePicker key={`${run?.runId ?? "new"}-B`} side="B" file={fileB} onChange={(file) => { setFileB(file); setUsingSampleData(false); setError(null); }} /></div><footer><p><strong>Original files remain unchanged.</strong><span>CSV · up to 2 MiB each</span></p><button className="primary" onClick={() => void upload()} disabled={busy}>Upload & profile <span aria-hidden="true">→</span></button></footer></section><section className="sample-data-callout" aria-labelledby="sample-data-title"><div><h2 id="sample-data-title">No data handy?</h2><p>Try Samewise with two small synthetic vendor datasets containing missing values, formatting differences, and a few uncertain matches.</p></div><div className="sample-data-actions"><button ref={sampleButton} className="secondary" onClick={requestSampleData} disabled={busy} aria-label="Try sample data">Try sample data</button><span>Want to inspect them first?</span><a href={SAMPLE_A_URL} download={SAMPLE_A_FILENAME} aria-label="Download sample Dataset A CSV">Download Dataset A</a><a href={SAMPLE_B_URL} download={SAMPLE_B_FILENAME} aria-label="Download sample Dataset B CSV">Download Dataset B</a></div></section></>}<ExportVerifierWorkspace /></section>}
         {screen === "profile" && run?.datasets.A && run.datasets.B && <section aria-labelledby="profile-title"><p className="eyebrow">File details</p><h1 id="profile-title">Your files are ready.</h1>{usingSampleData && <div className="sample-data-notice" role="status">Using synthetic sample data.</div>}<p className="lede">Review the bounded file profile, then set up how corresponding fields should be used.</p><div className="profile-grid"><ProfileCard profile={run.datasets.A} /><ProfileCard profile={run.datasets.B} /></div><button className="primary" onClick={() => setScreen("mapping")}>Set up matching</button></section>}
         {screen === "mapping" && run?.datasets.A && run.datasets.B && <section aria-labelledby="mapping-title">
           <p className="eyebrow">Step 2 · Match setup</p>
           <h1 id="mapping-title">Set up matching.</h1>
           <p className="lede">Choose which corresponding fields help find the same record and which business values belong in the reconciled result. A field can do both.</p>
           <div className="ai-mapping-panel">
-            <header><div><small>Optional assistant</small><h2>{mappingProposal ? `Samewise found ${mappingProposal.suggestions.length} corresponding fields.` : "Find corresponding fields"}</h2></div><button className="secondary" onClick={() => void requestSuggestions()} disabled={suggestionsLoading}>{mappingProposal ? "Refresh recommendations" : "Get recommended setup"}</button></header>
+            <header><div><small>Optional assistant</small><h2>{mappingProposal ? `Samewise found ${mappingProposal.suggestions.length} corresponding fields.` : "Find corresponding fields"}</h2></div><button className="secondary" onClick={() => void requestSuggestions()} disabled={busy || suggestionsLoading}>{mappingProposal ? "Refresh recommendations" : "Get recommended setup"}</button></header>
             {suggestionsLoading && <p className="ai-loading" aria-live="polite">Reviewing schema metadata…</p>}
             {suggestionNotice && <div className="mapping-notice" role="status">{suggestionNotice}</div>}
             {mappingProposal && <>
               <p className="proposal-note">Recommendations use bounded profile metadata only. They do not inspect rows or decide identity.</p>
               <div className="setup-table-wrap"><table className="setup-table"><thead><tr><th>Field correspondence</th><th>Use to match</th><th>Keep in result</th><th>Recommendation</th></tr></thead><tbody>{mappingProposal.suggestions.map((suggestion) => <tr key={suggestion.suggestionId}><td data-label="Field correspondence"><strong>{suggestion.leftColumn}</strong><span> ↔ </span><strong>{suggestion.rightColumn}</strong><small>{suggestion.reason}</small></td><td data-label="Use to match">{suggestion.useForMatching ? "✓" : "—"}</td><td data-label="Keep in result">{suggestion.includeInMerge ? "✓" : "—"}</td><td data-label="Recommendation">{suggestion.sourceSpecific ? "Source-specific / metadata" : suggestion.relation.replaceAll("_", " ")}</td></tr>)}</tbody></table></div>
-              {mappingProposal.suggestions.some((item) => item.status === "pending") && <button className="primary recommended-setup" onClick={() => void useRecommendedSetup()} disabled={suggestionsLoading}>Use recommended setup</button>}
+              {mappingProposal.suggestions.some((item) => item.status === "pending") && <button className="primary recommended-setup" onClick={() => void useRecommendedSetup()} disabled={busy || suggestionsLoading}>Use recommended setup</button>}
               <p className="proposal-note">Model {mappingProposal.provenance.model} · {mappingProposal.provenance.promptVersion}. Recommendations stay inactive until you confirm them.</p>
             </>}
           </div>
@@ -492,7 +657,7 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
             <button className="secondary" onClick={addMapping}>+ Add manual mapping</button>
           </details>
           <MatchingSafetyGuidance mappings={draftMappings} run={run} />
-          <div className="actions"><button className="primary" onClick={() => void saveAndRun()} disabled={busy || suggestionsLoading || !draftMappings.some((mapping) => mapping.useForMatching)}>Confirm setup & run matching</button></div>
+          <div className="actions"><button ref={matchButton} className="primary" onClick={requestMatch} disabled={busy || suggestionsLoading || !draftMappings.some((mapping) => mapping.useForMatching)}>Confirm setup & run matching</button></div>
         </section>}
         {screen === "results" && run?.summary && <ResultsWorkspace run={run} onReview={review} onResolution={() => setScreen("resolution")} onOpenReview={() => setScreen("review")} onExport={() => setScreen("export")} />}
         {screen === "review" && run && <ReviewWorkspace run={run} initialCandidateId={selectedCandidateId} busy={busy} onDecision={decide} onBatchDecision={batchDecide} onDefer={setDeferred} onUndo={undoReview} onGoResolution={() => setScreen("resolution")} />}
@@ -511,6 +676,17 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
       <p id="sample-replacement-description">Your selected files have not been uploaded and will remain unchanged.</p>
       <div className="dialog-actions"><button ref={cancelSampleButton} className="secondary" onClick={cancelSampleReplacement}>Cancel</button><button className="primary" onClick={() => void useSampleData()} disabled={busy}>Use sample data</button></div>
     </dialog>}
+    {confirmRematch && <dialog ref={rematchDialog} className="new-run-dialog" aria-modal="true"
+      aria-labelledby="rematch-title" aria-describedby="rematch-description"
+      onCancel={(event) => { event.preventDefault(); cancelRematch(); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancelRematch(); } }}>
+      <h2 id="rematch-title">Replace existing match results?</h2>
+      <p id="rematch-description">Saving this setup replaces the existing results and clears any recorded review decisions, field resolutions, and merge rules. Original source files stay the same. To keep the current results, cancel or start a new reconciliation.</p>
+      <div className="dialog-actions">
+        <button ref={cancelRematchButton} className="secondary" onClick={cancelRematch}>Cancel</button>
+        <button className="primary" onClick={() => void saveAndRun()} disabled={busy}>Replace results and run matching</button>
+      </div>
+    </dialog>}
     {mobileMenuOpen && <dialog ref={mobileMenuDialog} className="mobile-menu-drawer" aria-modal="true" aria-label="Samewise menu" onClose={() => setMobileMenuOpen(false)} onCancel={(event) => { event.preventDefault(); closeMobileMenu(); }}>
       <header><div className="brand"><span className="mark">S</span><strong>Samewise</strong></div><button type="button" className="mobile-menu-close" aria-label="Close menu" onClick={closeMobileMenu}>×</button></header>
       <nav aria-label="Mobile Samewise navigation">
@@ -519,7 +695,7 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
           <button className="new-reconciliation" onClick={() => { setMobileMenuOpen(false); requestNewReconciliation(); }} disabled={busy}><span aria-hidden="true">+</span>New reconciliation</button>
           <details className="advanced-nav"><summary>Advanced</summary><button aria-current={screen === "evaluation" ? "page" : undefined} onClick={() => navigateFromMobileMenu("evaluation")}><span aria-hidden="true">Q</span>Matching quality</button></details>
         </div>
-        {screen !== "evaluation" && <div className="mobile-step-navigation"><p>Your reconciliation</p><ol>{STEPS.map((step, index) => { const state = stepState(step, index); return <li key={step.id} className={state}><button type="button" aria-current={step.screens.includes(screen) ? "step" : undefined} disabled={!canOpenStep(step)} onClick={() => navigateFromMobileMenu(step.id)}><span aria-hidden="true">{state === "complete" ? "✓" : index + 1}</span><span>{step.label}<small>{state === "active" ? "Current step" : state === "complete" ? "Completed" : state === "next" ? "Ready" : "Not yet available"}</small></span></button></li>; })}</ol></div>}
+        {screen !== "evaluation" && <div className="mobile-step-navigation"><p>Your reconciliation</p><ol>{STEPS.map((step, index) => { const state = stepState(step, index); return <li key={step.id} className={state}><button type="button" aria-current={step.screens.includes(screen) ? "step" : undefined} disabled={!canOpenStep(step)} onClick={() => navigateFromMobileMenu(step.id)}><span aria-hidden="true">{state === "complete" ? "✓" : index + 1}</span><span>{step.label}<small>{stepStatusLabel[state]}</small></span></button></li>; })}</ol></div>}
       </nav>
     </dialog>}
   </div>;
@@ -546,29 +722,44 @@ function ExportWorkspace({ run, busy, onDownload, onResults, onReview, onResolut
   onReview: () => void;
   onResolution: () => void;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  const trustedReady = run.trustedExportReadiness.ready;
   const comparisonCount = run.mappings.filter((mapping) => mapping.includeInMerge).length;
   const unresolvedIdentity = run.trustedExportReadiness.unresolvedIdentityCount;
   const readiness = unresolvedIdentity > 0
     ? { tone: "blocked", title: "Identity review isn't finished", detail: `${unresolvedIdentity} identity decision${unresolvedIdentity === 1 ? "" : "s"} must be resolved before trusted output is ready.` }
-    : comparisonCount === 0
-      ? { tone: "informational", title: "Identity resolved · no merge fields configured", detail: "Reconciled output is ready for resolved identity and unmatched records, but it contains no merged business fields." }
-      : run.trustedExportReadiness.unresolvedConflictCount > 0
-        ? { tone: "blocked", title: "Field conflicts still need resolution", detail: `${run.trustedExportReadiness.unresolvedConflictCount} comparison-field conflict${run.trustedExportReadiness.unresolvedConflictCount === 1 ? "" : "s"} must be resolved before trusted output is ready.` }
-        : { tone: "ready", title: "Ready to export", detail: "Identity is resolved and every surfaced merge-value difference has an explicit outcome." };
-  const trustedLabel = run.trustedExportReadiness.ready ? (comparisonCount === 0 ? "Ready · identity only" : "Ready") : "Blocked";
+    : run.trustedExportReadiness.unresolvedConflictCount > 0
+      ? { tone: "blocked", title: "Field conflicts still need resolution", detail: `${run.trustedExportReadiness.unresolvedConflictCount} comparison-field conflict${run.trustedExportReadiness.unresolvedConflictCount === 1 ? "" : "s"} must be resolved before trusted output is ready.` }
+      : !trustedReady
+        ? { tone: "blocked", title: "Trusted data is not ready", detail: "Review the blockers below before downloading trusted data." }
+        : comparisonCount === 0
+          ? { tone: "informational", title: "Identity resolved · no merge fields configured", detail: "Reconciled output is ready for resolved identity and unmatched records, but it contains no merged business fields." }
+          : { tone: "ready", title: "Ready to export", detail: "Identity is resolved and every surfaced merge-value difference has an explicit outcome." };
+  const trustedLabel = trustedReady ? (comparisonCount === 0 ? "Ready · identity only" : "Ready") : "Blocked";
+  const trustedArtifact = <article key="trusted" className="export-artifact primary-export"><div><small>Reconciled data</small><strong>{trustedLabel}</strong><code>{TRUSTED_EXPORT_VERSION}</code><p>{run.trustedExportReadiness.eligibleConfirmedCount} matched {run.trustedExportReadiness.eligibleConfirmedCount === 1 ? "entity" : "entities"} · {run.conflictSummary.humanIdentityDecisions ?? run.reviewProgress.reviewed} human identity {(run.conflictSummary.humanIdentityDecisions ?? run.reviewProgress.reviewed) === 1 ? "decision" : "decisions"} · {run.conflictSummary.resolved - (run.conflictSummary.manualDecisions ?? 0)} {run.conflictSummary.resolved - (run.conflictSummary.manualDecisions ?? 0) === 1 ? "difference" : "differences"} handled by rules · {run.conflictSummary.manualDecisions ?? 0} manual value {(run.conflictSummary.manualDecisions ?? 0) === 1 ? "decision" : "decisions"} · {run.conflictSummary.unresolved} unfinished decisions.</p>{(run.conflictSummary.preservedBoth ?? 0) > 0 && <p>Some fields intentionally preserve both source values.</p>}</div><button className="primary" onClick={() => void onDownload("trusted")} disabled={busy || !trustedReady}>Download reconciled data</button></article>;
+  const auditArtifacts = <details key="audit" className="audit-files" open={!trustedReady}><summary>Audit & technical files</summary><article className="export-artifact"><div><small>Reconciliation report</small><strong>Available</strong><code>{RECONCILIATION_EXPORT_VERSION}</code><p>Includes automatic and human match outcomes, deferred work, unmatched records, and resolution state.</p></div><button className="secondary" onClick={() => void onDownload("reconciliation")} disabled={busy}>Download reconciliation report</button></article><article className="export-artifact"><div><small>Provenance manifest</small><strong>Available</strong><code>{RUN_MANIFEST_VERSION}</code><p>Records source fingerprints, mapping and matcher versions, decisions, policies, and hashes.</p></div><button className="secondary" onClick={() => void onDownload("manifest")} disabled={busy}>Download provenance manifest</button></article></details>;
 
   return <section aria-labelledby="export-title">
-    <p className="eyebrow">Step 5 · Export</p><h1 id="export-title">Download reconciled data.</h1>
-    <p className="lede">Ready to export means every surfaced reconciliation decision has an explicit outcome. It does not guarantee that every possible real-world match was found.</p>
+    <p className="eyebrow">Step 5 · Export</p><h1 id="export-title" ref={heading} tabIndex={-1}>{trustedReady ? "Download reconciled data." : "Download audit files."}</h1>
+    <p className="lede">{trustedReady
+      ? "Ready to export means every surfaced reconciliation decision has an explicit outcome. It does not guarantee that every possible real-world match was found."
+      : "The report and manifest show this run as it stands and may include unfinished decisions. They are not trusted merged data."}</p>
     <section className={`readiness-status ${readiness.tone}`} role="note" aria-labelledby="readiness-title"><div><small>Current readiness</small><h2 id="readiness-title">{readiness.title}</h2></div><p>{readiness.detail}</p></section>
     <div className="export-run-context"><span><small>Run</small><code>{run.runId}</code></span><span><small>Dataset A</small><code>{run.datasets.A?.sha256.slice(0, 12)}…</code></span><span><small>Dataset B</small><code>{run.datasets.B?.sha256.slice(0, 12)}…</code></span></div>
     <div className="export-artifact-list">
-      <article className="export-artifact primary-export"><div><small>Reconciled data</small><strong>{trustedLabel}</strong><code>{TRUSTED_EXPORT_VERSION}</code><p>{run.trustedExportReadiness.eligibleConfirmedCount} matched {run.trustedExportReadiness.eligibleConfirmedCount === 1 ? "entity" : "entities"} · {run.conflictSummary.humanIdentityDecisions ?? run.reviewProgress.reviewed} human identity {(run.conflictSummary.humanIdentityDecisions ?? run.reviewProgress.reviewed) === 1 ? "decision" : "decisions"} · {run.conflictSummary.resolved - (run.conflictSummary.manualDecisions ?? 0)} {run.conflictSummary.resolved - (run.conflictSummary.manualDecisions ?? 0) === 1 ? "difference" : "differences"} handled by rules · {run.conflictSummary.manualDecisions ?? 0} manual value {(run.conflictSummary.manualDecisions ?? 0) === 1 ? "decision" : "decisions"} · {run.conflictSummary.unresolved} unfinished decisions.</p>{(run.conflictSummary.preservedBoth ?? 0) > 0 && <p>Some fields intentionally preserve both source values.</p>}</div><button className="primary" onClick={() => void onDownload("trusted")} disabled={busy || !run.trustedExportReadiness.ready}>Download reconciled data</button></article>
-      <details className="audit-files"><summary>Audit & technical files</summary><article className="export-artifact"><div><small>Reconciliation report</small><strong>Available</strong><code>{RECONCILIATION_EXPORT_VERSION}</code><p>Includes automatic and human match outcomes, deferred work, unmatched records, and resolution state.</p></div><button className="secondary" onClick={() => void onDownload("reconciliation")} disabled={busy}>Download reconciliation report</button></article><article className="export-artifact"><div><small>Provenance manifest</small><strong>Available</strong><code>{RUN_MANIFEST_VERSION}</code><p>Records source fingerprints, mapping and matcher versions, decisions, policies, and hashes.</p></div><button className="secondary" onClick={() => void onDownload("manifest")} disabled={busy}>Download provenance manifest</button></article></details>
+      {trustedReady ? [trustedArtifact, auditArtifacts] : [auditArtifacts, trustedArtifact]}
     </div>
     <ExportVerifierWorkspace />
-    {!run.trustedExportReadiness.ready && <div className="warning" role="status"><strong>Trusted export blocked.</strong><ul>{run.trustedExportReadiness.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></div>}
-    <div className="actions">{unresolvedIdentity > 0 ? <button className="secondary" onClick={onReview}>Review identity</button> : run.trustedExportReadiness.unresolvedConflictCount > 0 ? <button className="secondary" onClick={onResolution}>Review unresolved conflicts</button> : <button className="secondary" onClick={onResults}>Back to results</button>}</div>
+    {!trustedReady && <div className="warning" role="status"><strong>Trusted export blocked.</strong><ul>{run.trustedExportReadiness.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></div>}
+    <div className="actions">
+      {unresolvedIdentity > 0
+        ? <button className="secondary" onClick={onReview}>Review identity</button>
+        : run.trustedExportReadiness.unresolvedConflictCount > 0
+          ? <button className="secondary" onClick={onResolution}>Review unresolved conflicts</button>
+          : null}
+      <button className="secondary" onClick={onResults}>Back to results</button>
+    </div>
   </section>;
 }
 
