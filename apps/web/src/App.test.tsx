@@ -941,6 +941,37 @@ describe("Samewise vertical slice", () => {
     return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
   }
 
+  it("guards selected CSVs until they are uploaded or removed", () => {
+    const empty = runView({
+      stage: "upload", datasets: {}, mappings: [], summary: null,
+      matcherVersion: null, matcherProvenance: null,
+    });
+    const { unmount } = render(<App initialRun={empty} initialScreen="upload" />);
+    const csvA = new File(["id,name\\n1,Acme\\n"], "a.csv", { type: "text/csv" });
+    const csvB = new File(["id,name\\n1,Acme\\n"], "b.csv", { type: "text/csv" });
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(screen.getByLabelText("Dataset A CSV"), { target: { files: [csvA] } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [csvB] } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Dataset A CSV" }));
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Dataset B CSV" }));
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    unmount();
+
+    // An uploaded A is authoritative; only the unuploaded B selection needs protection.
+    const partial = runView({
+      stage: "upload", datasets: { A: profile("A") }, mappings: [], summary: null,
+      matcherVersion: null, matcherProvenance: null,
+    });
+    render(<App initialRun={partial} initialScreen="upload" />);
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [csvB] } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Dataset B CSV" }));
+    expect(mappingLeaveWouldWarn()).toBe(false);
+  });
+
   it("warns only when the local match setup differs and does not silently save changes", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
