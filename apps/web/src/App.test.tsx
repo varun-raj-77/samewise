@@ -316,8 +316,10 @@ describe("Samewise vertical slice", () => {
     render(<App initialRun={empty} initialScreen="upload" />);
     fireEvent.change(screen.getByLabelText("Dataset A CSV"), { target: { files: [new File([new Uint8Array(2 * 1024 * 1024)], "at-limit.csv", { type: "text/csv" })] } });
     fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [new File(["id\n2"], "small.csv", { type: "text/csv" })] } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Upload & profile" }));
     expect(await screen.findByRole("heading", { name: "Your files are ready." })).toBeInTheDocument();
+    expect(mappingLeaveWouldWarn()).toBe(false);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
       "/api/runs/run-1/datasets/A", "/api/runs/run-1/datasets/B",
     ]);
@@ -334,6 +336,7 @@ describe("Samewise vertical slice", () => {
     expect(screen.getByRole("button", { name: "Upload & profile" })).toBeEnabled();
     expect(screen.getByText("a.csv")).toBeInTheDocument();
     expect(screen.getByText("b.csv")).toBeInTheDocument();
+    expect(mappingLeaveWouldWarn()).toBe(true);
   });
 
   it("guards sample loading synchronously against a double click", () => {
@@ -934,6 +937,155 @@ describe("Samewise vertical slice", () => {
         expect(screen.queryByRole("heading", { name: "Matching complete." })).not.toBeInTheDocument();
       }
       expect(requests).toEqual(["PUT /api/runs/run-1/mappings", "POST /api/runs/run-1/match", "GET /api/runs/run-1"]);
+    },
+  );
+
+  function mappingLeaveWouldWarn() {
+    return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  }
+
+  it("guards selected CSVs until they are uploaded or removed", () => {
+    const empty = runView({
+      stage: "upload", datasets: {}, mappings: [], summary: null,
+      matcherVersion: null, matcherProvenance: null,
+    });
+    const { unmount } = render(<App initialRun={empty} initialScreen="upload" />);
+    const csvA = new File(["id,name\\n1,Acme\\n"], "a.csv", { type: "text/csv" });
+    const csvB = new File(["id,name\\n1,Acme\\n"], "b.csv", { type: "text/csv" });
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(screen.getByLabelText("Dataset A CSV"), { target: { files: [csvA] } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [csvB] } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Dataset A CSV" }));
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Dataset B CSV" }));
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    unmount();
+
+    // An uploaded A is authoritative; only the unuploaded B selection needs protection.
+    const partial = runView({
+      stage: "upload", datasets: { A: profile("A") }, mappings: [], summary: null,
+      matcherVersion: null, matcherProvenance: null,
+    });
+    render(<App initialRun={partial} initialScreen="upload" />);
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [csvB] } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Dataset B CSV" }));
+    expect(mappingLeaveWouldWarn()).toBe(false);
+  });
+
+  it("warns only when the local match setup differs and does not silently save changes", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App initialRun={runView({ stage: "mapping" })} initialScreen="mapping" />);
+    const label = screen.getAllByLabelText("Mapping label")[0]!;
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    expect(screen.queryByText("Unsaved match setup")).not.toBeInTheDocument();
+
+    fireEvent.change(label, { target: { value: "Local editing" } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    expect(screen.getByText("Unsaved match setup")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "New reconciliation" }));
+    expect(screen.getByRole("dialog", { name: "Start a new reconciliation?" })).toHaveTextContent(
+      "Unsaved match setup changes on this page will be discarded",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(label).toHaveValue("Local editing");
+
+    fireEvent.change(label, { target: { value: mapping.label } });
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    expect(screen.queryByText("Unsaved match setup")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("tracks all meaningful match-setup edits and clears the warning after each reversal", () => {
+    const configured = { ...mapping, semanticFamily: "name_or_title" as const };
+    render(<App initialRun={runView({
+      stage: "mapping", mappings: [configured, comparison],
+    })} initialScreen="mapping" />);
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    const fields = [
+      { label: "Mapping label", changed: "Different display name", original: configured.label },
+      { label: "Dataset A column", changed: "status", original: "name" },
+      { label: "Dataset B column", changed: "status", original: "organization" },
+      { label: "Field type", changed: "geography", original: "name_or_title" },
+      { label: "Normalizer", changed: "email", original: "text" },
+    ];
+    for (const field of fields) {
+      const control = screen.getAllByLabelText(field.label)[0]!;
+      fireEvent.change(control, { target: { value: field.changed } });
+      expect(mappingLeaveWouldWarn()).toBe(true);
+      expect(screen.getByText("Unsaved match setup")).toBeInTheDocument();
+      fireEvent.change(control, { target: { value: field.original } });
+      expect(mappingLeaveWouldWarn()).toBe(false);
+      expect(screen.queryByText("Unsaved match setup")).not.toBeInTheDocument();
+    }
+    for (const label of ["Use to match", "Keep in result"]) {
+      const control = screen.getAllByLabelText(label)[0]!;
+      fireEvent.click(control);
+      expect(mappingLeaveWouldWarn()).toBe(true);
+      fireEvent.click(control);
+      expect(mappingLeaveWouldWarn()).toBe(false);
+    }
+  });
+
+  it("treats missing legacy semantic type and explicit unknown as distinct, reversible choices", () => {
+    const legacy: RunSummary["mappings"][number] = { ...mapping };
+    delete legacy.semanticFamily;
+    render(<App initialRun={runView({ stage: "mapping", mappings: [legacy, comparison] })}
+      initialScreen="mapping" />);
+    const fieldType = screen.getAllByLabelText("Field type")[0]!;
+    expect(fieldType).toHaveValue("");
+    expect(fieldType).toHaveDisplayValue("Legacy inference (no confirmed type)");
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(fieldType, { target: { value: "name_or_title" } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.change(fieldType, { target: { value: "" } });
+    expect(mappingLeaveWouldWarn()).toBe(false);
+    fireEvent.change(fieldType, { target: { value: "unknown" } });
+    expect(mappingLeaveWouldWarn()).toBe(true);
+    fireEvent.change(fieldType, { target: { value: "" } });
+    expect(mappingLeaveWouldWarn()).toBe(false);
+  });
+
+  it.each(["nothing changed during save", "newer local edit"] as const)(
+    "reconciles the normalized save acknowledgement with %s", async (scenario) => {
+      const original: RunSummary["mappings"][number] = { ...mapping };
+      delete original.semanticFamily;
+      const run = runView({
+        stage: "mapping", summary: null, matcherVersion: null, matcherProvenance: null, mappings: [original],
+      });
+      const normalized: RunSummary = { ...run, mappings: [{ ...original, label: "Submitted label", semanticFamily: "name_or_title" }] };
+      let finishSave!: (response: Response) => void;
+      const saved = new Promise<Response>((resolve) => { finishSave = resolve; });
+      const requests: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/results?")) return new Response(JSON.stringify(resultsPage()));
+        requests.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.endsWith("/mappings")) return saved;
+        if (url.endsWith("/match")) return new Response(JSON.stringify(runView({ mappings: normalized.mappings })));
+        throw new Error(`Unexpected request ${url}`);
+      }));
+      render(<App initialRun={run} initialScreen="mapping" />);
+      const label = screen.getByLabelText("Mapping label");
+      fireEvent.change(label, { target: { value: "Submitted label" } });
+      expect(mappingLeaveWouldWarn()).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm setup & run matching" }));
+      if (scenario === "newer local edit") {
+        fireEvent.change(label, { target: { value: "Newer local label" } });
+      }
+      finishSave(new Response(JSON.stringify(normalized)));
+      await screen.findByRole("heading", { name: "Matching complete." });
+      expect(mappingLeaveWouldWarn()).toBe(scenario === "newer local edit");
+      expect(requests).toEqual(["PUT /api/runs/run-1/mappings", "POST /api/runs/run-1/match"]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+      fireEvent.click(screen.getByRole("button", { name: "Match setup Completed" }));
+      expect(screen.getByLabelText("Mapping label")).toHaveValue(
+        scenario === "newer local edit" ? "Newer local label" : "Submitted label",
+      );
     },
   );
 

@@ -195,6 +195,8 @@ try {
   await page.getByRole("button", { name: "Start new reconciliation" }).click();
   await page.getByRole("heading", { name: "Upload datasets" }).waitFor();
   await page.getByRole("button", { name: "Dataset A CSV", exact: true }).setInputFiles(sourceA);
+  check("an unuploaded CSV selection activates navigation protection",
+    !await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))));
   await page.getByRole("button", { name: "Try sample data" }).click();
   await page.getByRole("dialog", { name: "Replace your selected files with the sample datasets?" }).waitFor();
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -236,6 +238,8 @@ try {
   check("lost upload acknowledgement checked the original run without retrying either immutable upload",
     JSON.stringify(recovery.map(({ method, side }) => [method, side])) ===
       JSON.stringify([["POST", "A"], ["POST", "B"], ["GET", null]]));
+  check("the authoritative uploaded pair clears the pending-file navigation warning",
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))));
   await page.getByRole("button", { name: "Set up matching" }).click();
   await page.getByRole("heading", { name: "Set up matching." }).waitFor();
   check("matching setup can continue on the recovered source pair", true);
@@ -380,6 +384,39 @@ try {
     JSON.stringify(matchRecoveryRequests) === JSON.stringify([
       `PUT /api/runs/${runId}/mappings`, `POST /api/runs/${runId}/match`, `GET /api/runs/${runId}`,
     ]));
+
+  function planIsClean() {
+    return window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  }
+  check("an authoritative matching setup save leaves no unload warning", await page.evaluate(planIsClean));
+  await page.goto(`http://127.0.0.1:5173/?run=${runId}&screen=mapping`, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Set up matching." }).waitFor();
+  const unsavedNotice = page.getByText("Unsaved match setup", { exact: true });
+  check("opening the saved plan does not warn or mark it dirty", await page.evaluate(planIsClean) && !await unsavedNotice.isVisible());
+  const draftLabel = page.getByRole("textbox", { name: "Mapping label" }).first();
+  const savedLabel = await draftLabel.inputValue();
+  const draftWrites = [];
+  const captureDraftWrites = (request) => {
+    if (request.method() === "PUT" && new URL(request.url()).pathname === `/api/runs/${runId}/mappings`) {
+      draftWrites.push(request.method());
+    }
+  };
+  page.on("request", captureDraftWrites);
+  await draftLabel.click(); // user activation is required for a native beforeunload prompt
+  await draftLabel.fill("Unsaved synthetic label");
+  await unsavedNotice.waitFor();
+  const leavePrompt = page.waitForEvent("dialog", { timeout: 8000 });
+  const reloading = page.reload({ timeout: 10000 }).catch(() => null);
+  const opening = await leavePrompt;
+  check("reloading a locally edited match setup raises a native browser warning", opening.type() === "beforeunload");
+  await opening.dismiss();
+  await reloading;
+  check("dismissing the reload keeps the draft and does not save it",
+    await draftLabel.inputValue() === "Unsaved synthetic label" && await unsavedNotice.isVisible() && draftWrites.length === 0);
+  await draftLabel.fill(savedLabel);
+  await unsavedNotice.waitFor({ state: "hidden" });
+  page.off("request", captureDraftWrites);
+  check("reverting the unsaved edit removes the warning without a write", await page.evaluate(planIsClean) && draftWrites.length === 0);
 
   console.log(JSON.stringify({ status: "PASS", runId, checks }, null, 2));
 } finally {
