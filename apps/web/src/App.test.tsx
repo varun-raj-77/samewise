@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createHash, webcrypto } from "node:crypto";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MappingSuggestionResponse, RunSummary, SemanticMappingProposal } from "@samewise/contracts";
@@ -155,6 +156,34 @@ describe("Samewise vertical slice", () => {
     fireEvent.click(menuButton);
     fireEvent.click(screen.getByRole("button", { name: "Close menu" }));
     await waitFor(() => expect(menuButton).toHaveFocus());
+  });
+
+  it("links the mobile Export step to audit files without unlocking trusted output", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(resultsPage()))));
+    render(<App initialRun={runView()} initialScreen="results" />);
+    const menu = screen.getByRole("button", { name: "Menu" });
+    fireEvent.click(menu);
+    const auditStep = screen.getByRole("button", { name: "Export Audit files available" });
+    expect(auditStep).toBeEnabled();
+    fireEvent.click(auditStep);
+    expect(screen.queryByRole("dialog", { name: "Samewise menu" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Download audit files." })).toHaveFocus();
+    expect(screen.getByLabelText("Step 5 of 5, Audit files")).toBeInTheDocument();
+    const report = screen.getByRole("button", { name: "Download reconciliation report" });
+    const trusted = screen.getByRole("button", { name: "Download reconciled data" });
+    expect(report).toBeEnabled();
+    expect(trusted).toBeDisabled();
+    expect(report.compareDocumentPosition(trusted) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(menu);
+    expect(screen.getByRole("button", { name: "Export Current step" })).toHaveAttribute("aria-current", "step");
+  });
+
+  it("keeps the mobile Export step disabled before any match results exist", () => {
+    const run = runView({ stage: "upload", datasets: {}, mappings: [], summary: null, matcherVersion: null, matcherProvenance: null });
+    render(<App initialRun={run} initialScreen="upload" />);
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.getByRole("button", { name: "Export Not yet available" })).toBeDisabled();
   });
 
   it("SW-036 makes the public-demo upload boundary visible before and after source locking", () => {
@@ -341,6 +370,56 @@ describe("Samewise vertical slice", () => {
       "/api/runs/run-1/datasets/A", "/api/runs/run-1/datasets/B", "/api/runs/run-1",
     ]);
   });
+
+  it.each(["matching bytes", "same filename with different bytes", "unverified readback", "different run"] as const)(
+    "recovers a lost initial source-pair acknowledgement with %s", async (readback) => {
+      const empty = runView({ stage: "upload", datasets: {}, mappings: [], matcherVersion: null, matcherProvenance: null, summary: null });
+      const source = (name: string, text: string) => {
+        const file = new File([text], name);
+        const bytes = new TextEncoder().encode(text);
+        Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+        return { file, sha256: createHash("sha256").update(text).digest("hex") };
+      };
+      const a = source("a.csv", "id\n1");
+      const b = source("b.csv", "id\n2");
+      const afterA = { ...empty, datasets: { A: { ...profile("A"), sha256: a.sha256 } } };
+      const complete = runView({
+        ...afterA, stage: "profile", runId: readback === "different run" ? "run-2" : afterA.runId,
+        datasets: { ...afterA.datasets, B: { ...profile("B"), sha256: readback === "same filename with different bytes" ? a.sha256 : b.sha256 } },
+      });
+      vi.stubGlobal("crypto", readback === "unverified readback" ? {} : webcrypto);
+      const requests: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requests.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.endsWith("/datasets/A")) return new Response(JSON.stringify(afterA), { status: 201 });
+        if (url.endsWith("/datasets/B")) throw new Error("Connection lost after uploading B");
+        if (url === "/api/runs/run-1") return new Response(JSON.stringify(complete));
+        throw new Error(`Unexpected request ${url}`);
+      }));
+
+      render(<App initialRun={empty} initialScreen="upload" />);
+      fireEvent.change(screen.getByLabelText("Dataset A CSV"), { target: { files: [a.file] } });
+      fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [b.file] } });
+      fireEvent.click(screen.getByRole("button", { name: "Upload & profile" }));
+
+      if (readback === "matching bytes") {
+        expect(await screen.findByRole("heading", { name: "Your files are ready." })).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      } else if (readback === "different run") {
+        expect(await screen.findByRole("alert")).toHaveTextContent("The saved dataset remains locked");
+        expect(screen.getByRole("button", { name: "Upload remaining Dataset B" })).toBeEnabled();
+        expect(screen.queryByRole("button", { name: "Inspect saved datasets" })).not.toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("alert")).toHaveTextContent("could not be verified against the selected files");
+        expect(screen.queryByRole("button", { name: /Upload remaining Dataset/ })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Inspect saved datasets" }));
+        expect(screen.getByRole("heading", { name: "Your files are ready." })).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      }
+      expect(requests).toEqual(["POST /api/runs/run-1/datasets/A", "POST /api/runs/run-1/datasets/B", "GET /api/runs/run-1"]);
+    },
+  );
 
   it("SW-040 retries only Dataset B after its first profiling failure", async () => {
     const empty = runView({ stage: "upload", datasets: {}, mappings: [], matcherVersion: null, matcherProvenance: null, summary: null });
@@ -720,6 +799,144 @@ describe("Samewise vertical slice", () => {
     expect(screen.getByText("Choose at least one field Samewise can use to look for the same record.")).toBeInTheDocument();
   });
 
+  it("requires confirmation before replacing existing reconciliation outcomes", async () => {
+    const prior = readyExportRun();
+    const requested: string[] = [];
+    const mapped = { ...prior, stage: "mapping", summary: null };
+    let finishMapping!: (response: Response) => void;
+    const pendingMap = new Promise<Response>((resolve) => { finishMapping = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/results?")) return new Response(JSON.stringify(resultsPage()));
+      requested.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/mappings")) return pendingMap;
+      if (url.endsWith("/match")) return new Response(JSON.stringify(runView()));
+      throw new Error(`Unexpected request ${url}`);
+    }));
+    render(<App initialRun={prior} initialScreen="mapping" />);
+    const requestMatch = screen.getByRole("button", { name: "Confirm setup & run matching" });
+    fireEvent.click(requestMatch);
+    const dialog = screen.getByRole("dialog", { name: "Replace existing match results?" });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    expect(dialog).toHaveTextContent("recorded review decisions, field resolutions, and merge rules");
+    expect(dialog).toHaveTextContent("Original source files stay the same");
+    expect(requested).toEqual([]);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(requestMatch).toHaveFocus());
+    expect(requested).toEqual([]);
+
+    fireEvent.click(requestMatch);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Replace existing match results?" }), { key: "Escape" });
+    await waitFor(() => expect(requestMatch).toHaveFocus());
+    expect(requested).toEqual([]);
+
+    fireEvent.click(requestMatch);
+    const confirm = screen.getByRole("button", { name: "Replace results and run matching" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(requested).toEqual(["PUT /api/runs/run-1/mappings"]);
+    finishMapping(new Response(JSON.stringify(mapped)));
+    await screen.findByRole("heading", { name: "Matching complete." });
+    expect(requested).toEqual(["PUT /api/runs/run-1/mappings", "POST /api/runs/run-1/match"]);
+  });
+
+  it("does not keep stale results after confirmed mapping replacement followed by a match failure", async () => {
+    const prior = readyExportRun();
+    const mapped = runView({ ...prior, stage: "mapping", summary: null, matcherVersion: null,
+      matcherProvenance: null, reviewProgress: { total: 0, reviewed: 0, remaining: 0, deferred: 0 } });
+    let matchAttempts = 0;
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/results?")) return new Response(JSON.stringify(resultsPage()));
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/mappings")) return new Response(JSON.stringify(mapped));
+      if (url.endsWith("/match")) {
+        return ++matchAttempts === 1
+          ? new Response(JSON.stringify({ error: { message: "Matcher interrupted." } }), { status: 503 })
+          : new Response(JSON.stringify(runView()));
+      }
+      throw new Error(`Unexpected request ${url}`);
+    }));
+    render(<App initialRun={prior} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm setup & run matching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Replace results and run matching" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Matcher interrupted.");
+    expect(requests).toHaveLength(2);
+
+    // The mapping acknowledgement made the cleared state authoritative; a
+    // later explicit retry should not ask to replace old results again.
+    fireEvent.click(screen.getByRole("button", { name: "Confirm setup & run matching" }));
+    expect(screen.queryByRole("dialog", { name: "Replace existing match results?" })).not.toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Matching complete." });
+    expect(requests).toHaveLength(4);
+  });
+
+  it("runs first-time matching directly without a replacement confirmation", async () => {
+    const initial = runView({ stage: "mapping", summary: null, matcherVersion: null, matcherProvenance: null });
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/results?")) return new Response(JSON.stringify(resultsPage()));
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/mappings")) return new Response(JSON.stringify(initial));
+      if (url.endsWith("/match")) return new Response(JSON.stringify(runView()));
+      throw new Error(`Unexpected request ${url}`);
+    }));
+    render(<App initialRun={initial} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm setup & run matching" }));
+    expect(screen.queryByRole("dialog", { name: "Replace existing match results?" })).not.toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Matching complete." });
+    expect(requests).toEqual(["PUT /api/runs/run-1/mappings", "POST /api/runs/run-1/match"]);
+  });
+
+  it.each(["completed", "broken response body", "different plan", "different source", "different run", "unfinished", "no matcher provenance"] as const)(
+    "checks an interrupted match using only a same-plan completed readback (%s)", async (scenario) => {
+      const saved = runView({ stage: "mapping", summary: null, matcherVersion: null, matcherProvenance: null });
+      const completed = runView();
+      const recovered = scenario === "different plan"
+        ? { ...completed, mappings: [{ ...mapping, mappingId: "different-plan", includeInMerge: true }] }
+        : scenario === "different source"
+          ? { ...completed, datasets: { ...completed.datasets, B: { ...profile("B"), sha256: "c".repeat(64) } } }
+          : scenario === "different run"
+            ? { ...completed, runId: "run-2" }
+            : scenario === "unfinished"
+              ? { ...completed, summary: null }
+              : scenario === "no matcher provenance"
+                ? { ...completed, matcherProvenance: null }
+                : completed;
+      const requests: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/results?")) return new Response(JSON.stringify(resultsPage()));
+        requests.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.endsWith("/mappings")) return new Response(JSON.stringify(saved), { status: 200 });
+        if (url.endsWith("/match")) {
+          if (scenario === "broken response body") return new Response('{"runId":', { status: 200 });
+          throw new TypeError("Connection lost after matching");
+        }
+        if (url === "/api/runs/run-1") {
+          expect(init?.cache).toBe("no-store");
+          return new Response(JSON.stringify(recovered), { status: 200 });
+        }
+        throw new Error(`Unexpected request ${url}`);
+      }));
+      render(<App initialRun={saved} initialScreen="mapping" />);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm setup & run matching" }));
+
+      if (scenario === "completed" || scenario === "broken response body") {
+        expect(await screen.findByRole("heading", { name: "Matching complete." })).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("alert")).toHaveTextContent("could not confirm new results");
+        expect(screen.getByRole("heading", { name: "Set up matching." })).toBeInTheDocument();
+        expect(screen.queryByRole("heading", { name: "Matching complete." })).not.toBeInTheDocument();
+      }
+      expect(requests).toEqual(["PUT /api/runs/run-1/mappings", "POST /api/runs/run-1/match", "GET /api/runs/run-1"]);
+    },
+  );
+
   it("presents matching and merge participation as independent choices", () => {
     render(<App initialRun={runView()} initialScreen="mapping" />);
     expect(screen.getByText(/A field can do both/)).toBeInTheDocument();
@@ -904,6 +1121,111 @@ describe("Samewise vertical slice", () => {
     expect(screen.queryByLabelText("Mapping label")).not.toBeInTheDocument();
   });
 
+  it.each(["successful", "failed"] as const)(
+    "isolates a late %s recommendation response from a newer reconciliation", async (outcome) => {
+      let finishOld!: (response: Response) => void;
+      let finishNew!: (response: Response) => void;
+      const oldResponse = new Promise<Response>((resolve) => { finishOld = resolve; });
+      const newResponse = new Promise<Response>((resolve) => { finishNew = resolve; });
+      const newRun = runView({ runId: "run-2", stage: "upload", datasets: {}, mappings: [], matcherVersion: null, matcherProvenance: null, summary: null });
+      const afterA = { ...newRun, datasets: { A: profile("A") } };
+      const complete = runView({ ...newRun, stage: "profile", datasets: { A: profile("A"), B: profile("B") } });
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/runs/run-1/mapping-suggestions") return oldResponse;
+        if (url === "/api/runs") return new Response(JSON.stringify(newRun), { status: 201 });
+        if (url === "/api/runs/run-2/datasets/A") return new Response(JSON.stringify(afterA), { status: 201 });
+        if (url === "/api/runs/run-2/datasets/B") return new Response(JSON.stringify(complete), { status: 201 });
+        if (url === "/api/runs/run-2/mapping-suggestions") return newResponse;
+        throw new Error(`Unexpected request ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      render(<App initialRun={runView({ stage: "mapping", mappings: [] })} initialScreen="mapping" />);
+      fireEvent.click(screen.getByRole("button", { name: "Get recommended setup" }));
+      expect(screen.getByText("Reviewing schema metadata…")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "New reconciliation" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start new reconciliation" }));
+      await screen.findByRole("heading", { name: "Upload datasets" });
+      fireEvent.change(screen.getByLabelText("Dataset A CSV"), { target: { files: [new File(["id\n1"], "new-a.csv")] } });
+      fireEvent.change(screen.getByLabelText("Dataset B CSV"), { target: { files: [new File(["id\n2"], "new-b.csv")] } });
+      fireEvent.click(screen.getByRole("button", { name: "Upload & profile" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Set up matching" }));
+      const button = screen.getByRole("button", { name: "Get recommended setup" });
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+
+      const oldMapping = { ...mapping, label: "Old reconciliation mapping", mappingId: "old-run-mapping" };
+      await act(async () => {
+        finishOld(outcome === "successful"
+          ? new Response(JSON.stringify(suggestionResponse(proposal({ reason: "Old reconciliation recommendation." }), [oldMapping])), { status: 201 })
+          : new Response(JSON.stringify({ error: { message: "Old reconciliation request failed." } }), { status: 500 }));
+      });
+      expect(screen.getByText("Reviewing schema metadata…")).toBeInTheDocument();
+      expect(screen.queryByText(/Old reconciliation/)).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue("Old reconciliation mapping")).not.toBeInTheDocument();
+      expect(button).toBeDisabled();
+
+      finishNew(new Response(JSON.stringify(suggestionResponse(
+        { ...proposal({ reason: "New reconciliation recommendation." }), runId: "run-2" },
+      )), { status: 201 }));
+      expect(await screen.findByText("New reconciliation recommendation.")).toBeInTheDocument();
+      expect(screen.queryByText("Reviewing schema metadata…")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Use recommended setup" })).toBeEnabled();
+    },
+  );
+
+  it("stops applying old recommendations after leaving that reconciliation", async () => {
+    const pending = proposal();
+    const first = pending.suggestions[0]!;
+    const second = { ...first, suggestionId: "suggestion-2", rightColumn: "status" };
+    const batch = { ...pending, suggestions: [first, second] };
+    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1" };
+    const accepted: SemanticMappingProposal = {
+      ...pending, suggestions: [{ ...first, status: "accepted", finalMapping: acceptedMapping }, second],
+    };
+    const fresh = runView({ runId: "run-2", stage: "upload", datasets: {}, mappings: [], matcherVersion: null, matcherProvenance: null, summary: null });
+    let finishFirst!: (response: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => { finishFirst = resolve; });
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === "/api/runs/run-1/mapping-suggestions") return new Response(JSON.stringify(suggestionResponse(batch)), { status: 201 });
+      if (url === "/api/runs") return new Response(JSON.stringify(fresh), { status: 201 });
+      if (url.endsWith("/suggestion-1")) return firstResponse;
+      throw new Error(`Unexpected request ${url}`);
+    }));
+    render(<App initialRun={runView({ stage: "mapping", mappings: [] })} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Get recommended setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use recommended setup" }));
+    fireEvent.click(screen.getByRole("button", { name: "New reconciliation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start new reconciliation" }));
+    await screen.findByRole("heading", { name: "Upload datasets" });
+    await act(async () => {
+      finishFirst(new Response(JSON.stringify(suggestionResponse(accepted, [acceptedMapping]))));
+    });
+    expect(requests).toEqual([
+      "POST /api/runs/run-1/mapping-suggestions",
+      "PATCH /api/runs/run-1/mapping-suggestions/suggestion-1",
+      "POST /api/runs",
+    ]);
+  });
+
+  it("declines recommendations whose authoritative response describes a different reconciliation", async () => {
+    const foreignMapping = { ...mapping, label: "Foreign mapping", mappingId: "different-run-mapping" };
+    const foreign = { ...proposal(), runId: "run-2" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(
+      suggestionResponse(foreign, [foreignMapping]),
+    ), { status: 201 })));
+    render(<App initialRun={runView({ stage: "mapping", mappings: [] })} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Get recommended setup" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("did not match this reconciliation");
+    expect(screen.queryByDisplayValue("Foreign mapping")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use recommended setup" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ Add manual mapping" })).toBeEnabled();
+  });
+
   it("keeps manual mapping available when AI is unavailable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "ai_missing_key", message: "AI suggestions unavailable. You can continue mapping columns manually." } }), { status: 503, headers: { "Content-Type": "application/json" } })));
     render(<App initialRun={runView({ mappings: [] })} initialScreen="mapping" />);
@@ -996,7 +1318,6 @@ describe("Samewise vertical slice", () => {
       } });
     }));
     render(<App initialRun={runView()} initialScreen="export" />);
-    fireEvent.click(screen.getByText("Audit & technical files"));
     fireEvent.click(screen.getByRole("button", { name: "Download reconciliation report" }));
     await waitFor(() => expect(downloads.click).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: "Download provenance manifest" }));
@@ -1024,7 +1345,6 @@ describe("Samewise vertical slice", () => {
       return new Response("export bytes", { status: 200, headers: requests.length === 1 ? { "X-Samewise-Export-Snapshot": pin } : {} });
     }));
     render(<App initialRun={runView()} initialScreen="export" />);
-    fireEvent.click(screen.getByText("Audit & technical files"));
     fireEvent.click(screen.getByRole("button", { name: "Download reconciliation report" }));
     await waitFor(() => expect(downloads.click).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: "Download provenance manifest" }));
@@ -1051,7 +1371,6 @@ describe("Samewise vertical slice", () => {
       } });
     }));
     render(<App initialRun={runView()} initialScreen="export" />);
-    fireEvent.click(screen.getByText("Audit & technical files"));
     fireEvent.click(screen.getByRole("button", { name: "Download reconciliation report" }));
     await waitFor(() => expect(downloads.click).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: "Download provenance manifest" }));
@@ -1060,11 +1379,51 @@ describe("Samewise vertical slice", () => {
     expect(requests).toEqual(["/api/runs/run-1/export", `/api/runs/run-1/manifest?expectedSnapshot=${first}`]);
   });
 
+  it.each([
+    { blocker: "identity review", run: runView(), resume: "Review identity" },
+    {
+      blocker: "field conflicts",
+      run: runView({
+        reviewProgress: { total: 1, reviewed: 1, remaining: 0, deferred: 0 },
+        conflictSummary: { total: 1, resolved: 0, unresolved: 1 },
+        trustedExportReadiness: { ready: false, unresolvedIdentityCount: 0, unresolvedConflictCount: 1,
+          eligibleConfirmedCount: 1, onlyACount: 0, onlyBCount: 0, blockers: ["1 field conflict remains."] },
+      }),
+      resume: "Review unresolved conflicts",
+    },
+  ])("opens audit files from Results without unlocking trusted data during $blocker", async ({ run, resume }) => {
+    const downloads = stubBrowserDownloads();
+    const pin = "a".repeat(64);
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes("/results?")) return new Response(JSON.stringify(resultsPage()));
+      return new Response("audit bytes", { headers: { "X-Samewise-Export-Snapshot": pin } });
+    }));
+    render(<App initialRun={run} initialScreen="results" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open audit files" }));
+    expect(screen.getByRole("heading", { name: "Download audit files." })).toHaveFocus();
+    expect(screen.getByText(/may include unfinished decisions/)).toBeVisible();
+    expect(screen.getByRole("button", { name: resume })).toBeEnabled();
+    const trusted = screen.getByRole("button", { name: "Download reconciled data" });
+    expect(trusted).toBeDisabled();
+    fireEvent.click(trusted);
+    fireEvent.click(screen.getByRole("button", { name: "Download reconciliation report" }));
+    await waitFor(() => expect(downloads.click).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Download provenance manifest" }));
+    await waitFor(() => expect(downloads.click).toHaveBeenCalledTimes(2));
+    expect(requests.filter((url) => !url.includes("/results?"))).toEqual([
+      "/api/runs/run-1/export", `/api/runs/run-1/manifest?expectedSnapshot=${pin}`,
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+    expect(screen.getByRole("heading", { name: "Matching complete." })).toBeInTheDocument();
+  });
+
   it("keeps the reconciliation report available while trusted merged output is blocked", () => {
     render(<App initialRun={runView()} initialScreen="export" />);
     expect(screen.getByRole("heading", { name: "Identity review isn't finished" })).toBeInTheDocument();
     expect(screen.getByText("Reconciled data").parentElement).toHaveTextContent("Blocked");
-    fireEvent.click(screen.getByText("Audit & technical files"));
     expect(screen.getByRole("button", { name: "Download reconciliation report" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Download reconciled data" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Download provenance manifest" })).toBeEnabled();
@@ -1091,7 +1450,6 @@ describe("Samewise vertical slice", () => {
     render(<App initialRun={runView({ reviewProgress: { total: 1, reviewed: 1, remaining: 0, deferred: 0 }, trustedExportReadiness: { ready: false, unresolvedIdentityCount: 0, unresolvedConflictCount: 3, eligibleConfirmedCount: 1, onlyACount: 0, onlyBCount: 0, blockers: ["3 comparison-field conflict(s) remain unresolved."] } })} initialScreen="export" />);
     expect(screen.getByRole("heading", { name: "Field conflicts still need resolution" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("3 comparison-field conflict(s) remain unresolved.");
-    fireEvent.click(screen.getByText("Audit & technical files"));
     expect(screen.getByRole("button", { name: "Download reconciliation report" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Download reconciled data" })).toBeDisabled();
   });
