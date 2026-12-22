@@ -3,8 +3,11 @@
 from dataclasses import dataclass
 from typing import Literal
 
+import pytest
+
 from samewise_matcher.assignment_graph_audit import (
     GRAPH_AUDIT_VERSION,
+    enforce_assignment_graph_invariants,
     inspect_assignment_graph,
 )
 
@@ -87,3 +90,28 @@ def test_empty_review_graph_has_defined_denominators() -> None:
     assert report["rankOneRows"] == 0
     assert report["autoBOneToOneViolations"] == 0
     assert report["sharedCandidateBEntities"] == 0
+
+
+def test_enforced_graph_invariants_accept_ranked_nonconflicting_outputs() -> None:
+    report = inspect_assignment_graph([
+        Candidate("A1", "B1", 1, "auto_match"),
+        Candidate("A2", "B2", 1),
+        Candidate("A2", "B1", 2),
+    ])
+    enforce_assignment_graph_invariants(report)
+
+
+def test_enforced_graph_invariants_fail_on_duplicate_auto_b_claims() -> None:
+    report = inspect_assignment_graph([
+        Candidate("A1", "B1", 1, "auto_match"),
+        Candidate("A2", "B1", 1, "auto_match"),
+    ])
+    with pytest.raises(AssertionError, match="autoBOneToOneViolations"):
+        enforce_assignment_graph_invariants(report)
+
+
+def test_graph_invariant_version_is_checked() -> None:
+    report = inspect_assignment_graph([])
+    report["graphAuditVersion"] = "foreign-version"
+    with pytest.raises(ValueError, match="version mismatch"):
+        enforce_assignment_graph_invariants(report)
