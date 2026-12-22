@@ -81,7 +81,24 @@ describe("merge plan workspace", () => {
       { semanticField: "phone", label: "Phone", differences: 1, willHandle: 1, willRemain: 0, manualPreserved: 0, alreadyHandled: 0, preservedBoth: 0 },
       { semanticField: "email", label: "Email", differences: 1, willHandle: 1, willRemain: 0, manualPreserved: 0, alreadyHandled: 0, preservedBoth: 1 },
     ] };
-    const fetchMock = vi.fn((input: string | URL | Request) => Promise.resolve(new Response(JSON.stringify(String(input).endsWith("preview") ? preview : { run: run({ conflictSummary: { total: 2, resolved: 2, unresolved: 0, rulesApplied: true } }), appliedCount: 2 }), { status: 200 })));
+    const confirmedPolicy = {
+      contractVersion: "1.0.0" as const,
+      schemaVersion: "survivorship-policy-v1" as const,
+      policyVersion: "survivorship-policy-v1-abc",
+      configuredAt: "2026-12-22T12:00:00.000Z",
+      fieldPolicies: [
+        { semanticField: "phone", strategy: "prefer_non_null" as const, ruleId: "rule-1-phone" },
+        { semanticField: "email", strategy: "keep_both" as const, ruleId: "rule-2-email" },
+      ],
+    };
+    const confirmedRun = run({
+      survivorshipPolicy: confirmedPolicy,
+      conflictSummary: { total: 2, resolved: 2, unresolved: 0, rulesApplied: true },
+    });
+    const fetchMock = vi.fn((input: string | URL | Request) => Promise.resolve(
+      new Response(JSON.stringify(String(input).endsWith("preview")
+        ? preview : { run: confirmedRun, appliedCount: 2, preview }), { status: 200 }),
+    ));
     vi.stubGlobal("fetch", fetchMock);
     render(<Harness />);
     fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), { target: { value: "prefer_non_null" } });
