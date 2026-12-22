@@ -1,0 +1,35 @@
+# SW-071 — Conjunctive geography prototype for address-only candidate rescue
+
+## Safety question
+
+SW-054 found a concrete candidate-generation flaw in the **evaluation-only** address/location experiment: with separate city and state mappings, a matching city was enough to admit a pair even when the confirmed states disagreed. That candidate could then be scored as an automatic identity match under the unchanged matcher. None of the hypothetical address-only blockers are currently enabled in the product.
+
+SW-071 tests a stricter alternative: **one confirmed street-address mapping AND every confirmed identity geography mapping must agree** for a supplemental candidate to be generated.
+
+## Experimental design
+
+- Uses exact normalized address and exact normalized city/state (or other confirmed geography) values.
+- Requires all mapped geographic fields to be present. Missing data produces no address-rescue candidate; the ordinary product matcher is untouched.
+- Requires exactly one confirmed identity address mapping, unique mapping IDs and real source columns. Multiple address semantics would require separate explicit design before use.
+- Suppresses whole buckets if either side or the pair count exceeds the configured cap; no arbitrary truncation or quadratic all-pairs fallback.
+- Uses only visible source fields for candidate generation. Canonical true links and source-only negatives are introduced **afterward**, purely for evaluation.
+
+The 14-case catalog combines the 12 independently hand-authored SW-054 scenarios with two targeted positive controls. It explicitly compares false candidate removal against true-match recall loss.
+
+## Risk tradeoff to verify
+
+- **Different-state lookalikes:** identical street and city in different confirmed states should not enter the supplemental candidate set.
+- **Matching-state rebrand:** a real business at the same address and matching city/state should remain a candidate even if its name changes completely.
+- **Missing-state true match:** requiring all geography fields **loses** an otherwise plausible true candidate when Dataset B lacks the mapped state. This is a real recall cost, not a reason to silently weaken the safety policy.
+- **Shared buildings:** even complete geographic agreement may connect different tenants. It is *never sufficient proof of identity* and must not automatically grant auto-match eligibility.
+
+## Verification
+
+- Unit/ground-truth tests: state disagreement, same-state legitimate rebrand, missing geography, one-geography compatibility, record/mapping order, source row uniqueness and whole-bucket caps.
+- Truth-separated CLI: `uv run --project services/matcher python -m samewise_matcher.conjunctive_geography_audit`.
+- Regular CI runs the audit, SW-022/024/025/026 baselines, SW-052/053/054 probes, Python lint/tests, frontend tests and web build.
+- Do not interpret these hand-authored scenario counts as real-world precision, recall, ranking quality, human review time, or statistical confidence.
+
+## Product decision
+
+This is **candidate-generation research only**. SW-054's separate review-first experiment and existing same-name baseline false automatic match remain unresolved. The next production discussion requires held-out mixed-corruption data, one-to-one collision evidence, matcher-version provenance and a safe rule for showing candidate alternatives. No change to production scoring, matching thresholds, identity decisions, survivorship, uploads, API, Railway, or deployment.
