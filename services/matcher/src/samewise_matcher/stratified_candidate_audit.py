@@ -133,12 +133,24 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", type=int, nargs="+", default=[1000])
     parser.add_argument("--seeds", type=int, nargs="+", default=[7201, 7301])
+    parser.add_argument("--require-one-sided-negatives", action="store_true")
     args = parser.parse_args()
     for size in args.sizes:
         for seed in args.seeds:
-            print(json.dumps(
-                inspect_stratified_recall(size, seed=seed), sort_keys=True,
-            ), flush=True)
+            report = inspect_stratified_recall(size, seed=seed)
+            if args.require_one_sided_negatives and size >= 100:
+                for policy in (
+                    "baselineWithAnyGeography",
+                    "baselineWithAllGeographies",
+                ):
+                    false_types = report["policyMetrics"][policy][
+                        "falsePairCategories"
+                    ]
+                    if false_types["oneSourceOnly"] == 0:
+                        raise AssertionError(
+                            "One-sided source-only negative coverage disappeared"
+                        )
+            print(json.dumps(report, sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":
