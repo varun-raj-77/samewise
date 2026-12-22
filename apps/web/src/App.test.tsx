@@ -137,6 +137,36 @@ describe("Samewise vertical slice", () => {
     expect(requests.filter((request) => request.includes("/decisions"))).toHaveLength(1);
   });
 
+  it("SW-065 ignores a foreign readback after a stale review 409", async () => {
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.includes("/review?")) return new Response(JSON.stringify(reviewPage()));
+      if (url.endsWith("/candidates/candidate-1-1") && !init?.method) {
+        return new Response(JSON.stringify(candidateDetail()));
+      }
+      if (url.endsWith("/candidates/candidate-1-1/decisions")) {
+        return new Response(JSON.stringify({
+          error: { code: "decision_exists", message: "Decision already recorded." },
+        }), { status: 409 });
+      }
+      if (url === "/api/runs/run-1") {
+        return new Response(JSON.stringify(runView({
+          runId: "run-other", stage: "review",
+          reviewProgress: { total: 1, reviewed: 1, remaining: 0, deferred: 0 },
+        })));
+      }
+      throw new Error(`Unexpected request ${url}`);
+    }));
+    render(<App initialRun={runView({ stage: "review" })} initialScreen="review" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Different entities" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Decision already recorded.");
+    expect(screen.queryByRole("heading", { name: "Identity review complete" })).not.toBeInTheDocument();
+    expect(requests.filter((request) => request.includes("/decisions"))).toHaveLength(1);
+    expect(requests).toContain("GET /api/runs/run-1");
+  });
+
   it("SW-028 refreshes authoritative run after a stale review 409 without retrying the identity decision", async () => {
     const current = runView({stage:"review"});
     const refreshed = runView({
