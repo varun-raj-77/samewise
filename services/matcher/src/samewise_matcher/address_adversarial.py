@@ -12,13 +12,13 @@ import json
 from dataclasses import dataclass
 from typing import Literal
 
-from samewise_matcher.conjunctive_geography_probe import (
-    generate_conjunctive_address_candidates,
-)
 from samewise_matcher.address_location_probe import (
     generate_address_location_candidates,
 )
 from samewise_matcher.candidate_engine import CandidateEngineConfig, generate_candidates
+from samewise_matcher.conjunctive_geography_probe import (
+    generate_conjunctive_address_candidates,
+)
 from samewise_matcher.explainable_matcher import (
     MatcherConfig,
     build_match_result,
