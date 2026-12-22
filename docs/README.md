@@ -11,6 +11,7 @@
 - [SW-067 merge preview integrity](sw-067-merge-preview-ack-integrity.md): verify submitted field scope and preview counts before enabling Apply.
 - [SW-068 merge-plan application integrity](sw-068-merge-apply-ack-integrity.md): verify echoed preview token, applied count and persisted deterministic rules after Apply.
 - [SW-069 semantic proposal scope](sw-069-semantic-proposal-schema-scope.md): reject AI-suggested mappings that reference nonexistent uploaded columns or inconsistent human confirmation.
+- [SW-070 AI acceptance acknowledgement](sw-070-ai-acceptance-ack-integrity.md): verify a human's accepted suggestion before adopting the new mapping plan.
 - [SW-063 mapping save acknowledgement integrity](sw-063-mapping-save-ack-integrity.md): reject a saved setup response for different sources, mappings or stale results before starting the matcher.
 - [SW-064 matcher result acknowledgement scope](sw-064-match-result-ack-scope.md): check final evidence against the exact immutable source pair and saved field plan before display.
 - [SW-065 reviewer mutation acknowledgement integrity](sw-065-review-mutation-ack-scope.md): refuse foreign or rematched evidence after individual, batch, deferred or undo decisions.

@@ -19,6 +19,7 @@ import { EvaluationWorkspace } from "./EvaluationWorkspace.js";
 import { ExportVerifierWorkspace } from "./ExportVerifierWorkspace.js";
 import { validateMappingSaveAcknowledgement } from "./mapping-save-ack.js";
 import { validateSemanticProposalScope } from "./semantic-proposal-scope.js";
+import { verifyAcceptedMappingAcknowledgement } from "./semantic-accept-ack.js";
 import { validateMatchResultAcknowledgement } from "./match-result-ack.js";
 import { validateReviewMutationAcknowledgement } from "./review-mutation-ack.js";
 import "./survivorship-workspace.css";
@@ -478,6 +479,7 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     if (!mappingProposal) return;
     await withSuggestionScope(async (runId, isCurrent) => {
       let applied = 0;
+      let acknowledgedProposal = mappingProposal;
       for (const suggestion of mappingProposal.suggestions.filter((item) => item.status === "pending")) {
         if (!isCurrent() || newRunInFlight.current) return;
         // A prior PATCH may have committed even if its response was lost.
@@ -489,6 +491,13 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
           },
         ), runId, run);
         if (!isCurrent()) return;
+        verifyAcceptedMappingAcknowledgement(
+          acknowledgedProposal,
+          serverConfirmedMappings.current,
+          latest,
+          suggestion.suggestionId,
+        );
+        acknowledgedProposal = latest.proposal;
         adoptConfirmedMappings(latest.confirmedMappings);
         setMappingProposal(latest.proposal);
         setDraftMappings((current) => mergeConfirmedMappings(current, latest.confirmedMappings, removedMappingIds.current));

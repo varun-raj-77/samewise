@@ -1271,7 +1271,7 @@ describe("Samewise vertical slice", () => {
   });
 
   it("accepts a suggestion only after a user action and renders the confirmed mapping", async () => {
-    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name" };
+    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name", includeInMerge: true, semanticFamily: "name_or_title" as const };
     const acceptedProposal = proposal({ status: "accepted", finalMapping: acceptedMapping });
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(suggestionResponse()), { status: 201, headers: { "Content-Type": "application/json" } }))
@@ -1311,6 +1311,58 @@ describe("Samewise vertical slice", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    "foreign proposal",
+    "changed accepted role",
+    "changed previous manual setup",
+    "missing accepted persistence",
+    "extra unrelated mapping",
+  ] as const)("SW-070 rejects $scenario after a semantic acceptance", async (scenario) => {
+    const acceptedMapping = {
+      ...mapping, mappingId: "mapping-suggestion-1", label: "name",
+      includeInMerge: true, semanticFamily: "name_or_title" as const,
+    };
+    const returnedProposal = proposal({
+      status: "accepted", finalMapping: acceptedMapping,
+    });
+    const confirmed = [comparison, acceptedMapping];
+    if (scenario === "foreign proposal") returnedProposal.proposalId = "other";
+    if (scenario === "changed accepted role") {
+      const altered = { ...acceptedMapping, useForMatching: false };
+      returnedProposal.suggestions[0]!.finalMapping = altered;
+      confirmed[1] = altered;
+    }
+    if (scenario === "changed previous manual setup") {
+      confirmed[0] = { ...comparison, label: "Unrequested manual edit" };
+    }
+    if (scenario === "missing accepted persistence") confirmed.pop();
+    if (scenario === "extra unrelated mapping") {
+      confirmed.push({
+        ...comparison, mappingId: "unrelated-mapping", bColumn: "organization",
+      });
+    }
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(
+        suggestionResponse(proposal(), [comparison]),
+      )))
+      .mockResolvedValueOnce(new Response(JSON.stringify(
+        suggestionResponse(returnedProposal, confirmed),
+      )));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App initialRun={runView({
+      stage: "mapping", mappings: [comparison],
+    })} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Get recommended setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use recommended setup" }));
+    expect(await screen.findByText(
+      /Accepted recommendation did not match the confirmed field choice/,
+    )).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Mapping label")).toHaveLength(1);
+    expect(screen.getByLabelText("Mapping label")).toHaveValue("Status");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps manual setup available without accepting a recommendation", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(suggestionResponse()), { status: 201, headers: { "Content-Type": "application/json" } })));
     render(<App initialRun={runView({ mappings: [] })} initialScreen="mapping" />);
@@ -1321,7 +1373,7 @@ describe("Samewise vertical slice", () => {
   });
 
   it("allows a confirmed recommendation to be remapped and used in both phases", async () => {
-    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name", includeInMerge: true };
+    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name", includeInMerge: true, semanticFamily: "name_or_title" as const };
     const acceptedProposal = proposal({ status: "accepted", finalMapping: acceptedMapping });
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(suggestionResponse()), { status: 201, headers: { "Content-Type": "application/json" } })).mockResolvedValueOnce(new Response(JSON.stringify(suggestionResponse(acceptedProposal, [acceptedMapping])), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
@@ -1366,7 +1418,7 @@ describe("Samewise vertical slice", () => {
   });
 
   it("SW-044 appends AI mappings for distinct pairs without deleting manual mappings", async () => {
-    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name" };
+    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name", includeInMerge: true, semanticFamily: "name_or_title" as const };
     const acceptedProposal = proposal({ status: "accepted", finalMapping: acceptedMapping });
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(suggestionResponse(proposal(), [comparison])), { status: 201 }))
@@ -1385,7 +1437,7 @@ describe("Samewise vertical slice", () => {
     const first = firstProposal.suggestions[0]!;
     const second = { ...first, suggestionId: "suggestion-2", rightColumn: "status", reason: "A second valid correspondence." };
     const pending: SemanticMappingProposal = { ...firstProposal, suggestions: [first, second] };
-    const firstMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name" };
+    const firstMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name", includeInMerge: true, semanticFamily: "name_or_title" as const };
     const secondMapping = { ...firstMapping, mappingId: "mapping-suggestion-2", bColumn: "status" };
     const afterFirst: SemanticMappingProposal = {
       ...pending, suggestions: [{ ...first, status: "accepted", finalMapping: firstMapping }, second],
@@ -1412,7 +1464,7 @@ describe("Samewise vertical slice", () => {
   });
 
   it("SW-044 restores server-confirmed acceptance after its PATCH response is lost", async () => {
-    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name" };
+    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name", includeInMerge: true, semanticFamily: "name_or_title" as const };
     const acceptedProposal = proposal({ status: "accepted", finalMapping: acceptedMapping });
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(suggestionResponse(proposal(), [comparison])), { status: 201 }))
@@ -1434,7 +1486,7 @@ describe("Samewise vertical slice", () => {
   });
 
   it("SW-044 preserves unsaved manual edits while a distinct AI acceptance is pending", async () => {
-    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name" };
+    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", label: "name", includeInMerge: true, semanticFamily: "name_or_title" as const };
     const acceptedProposal = proposal({ status: "accepted", finalMapping: acceptedMapping });
     let resolveAccept!: (response: Response) => void;
     const fetchMock = vi.fn()
@@ -1521,7 +1573,7 @@ describe("Samewise vertical slice", () => {
     const first = pending.suggestions[0]!;
     const second = { ...first, suggestionId: "suggestion-2", rightColumn: "status" };
     const batch = { ...pending, suggestions: [first, second] };
-    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1" };
+    const acceptedMapping = { ...mapping, mappingId: "mapping-suggestion-1", includeInMerge: true, semanticFamily: "name_or_title" as const };
     const accepted: SemanticMappingProposal = {
       ...pending, suggestions: [{ ...first, status: "accepted", finalMapping: acceptedMapping }, second],
     };
