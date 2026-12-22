@@ -311,8 +311,11 @@ def evaluate_adversarial_scenario(
         "probeOnlyTruePairs": len(added & truth),
         "probeOnlyFalsePairs": len(added - truth),
         "baselineWrongAutoMatches": len(base_auto - truth),
+        "baselineCorrectAutoMatches": len(base_auto & truth),
         "combinedWrongAutoMatches": len(combined_auto - truth),
+        "combinedCorrectAutoMatches": len(combined_auto & truth),
         "newWrongAutoMatches": len(false_added_auto),
+        "newCorrectAutoMatches": len(added_auto & truth),
         "reviewFirstExperiment": {
             "policyVersion": "review-first-experiment-v0.1.0",
             "baselineSupportedAutoPairsRetained": len(retained_auto),
