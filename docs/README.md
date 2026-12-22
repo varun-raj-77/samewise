@@ -19,6 +19,7 @@
 - [SW-071 conjunction of confirmed geographies](sw-071-conjunctive-geography-probe.md): compare state-conflict suppression against true candidate recall losses.
 - [SW-072 independent multistate candidate benchmark](sw-072-multistate-heldout-candidate-benchmark.md): compare false candidates and recall on randomized 60% overlaps with same-address source-only hard negatives.
 - [SW-073 downstream multistate matcher audit](sw-073-multistate-decision-audit.md): quantify true/false automatic identities, lost alternatives and review-first workload with hidden overlap truth.
+- [SW-074 B-side assignment graph audit](sw-074-assignment-graph-conflict-audit.md): check one-to-one automatic B ownership, shared top choices and contested review alternatives.
 - [Social preview](assets/social-preview.png): GitHub-ready image; [editable SVG source](assets/social-preview.svg). Render with `node scripts/render-social-preview.mjs` after setting `SAMEWISE_RUNTIME_NODE_MODULES` to the existing Playwright module directory.
 
 ## Design decisions

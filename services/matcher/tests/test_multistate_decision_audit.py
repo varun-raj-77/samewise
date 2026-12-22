@@ -18,6 +18,25 @@ def test_1k_audits_baseline_or_and_without_changing_decisions(seed: int) -> None
     assert report["matcherVersion"] == "explainable-matcher-v0.3.0"
     assert report["candidateEngineVersion"] == "candidate-engine-v0.4.0"
 
+    graphs = report["assignmentGraph"]
+    for label, outcome in (
+        ("baseline", report["baseline"]),
+        ("anyGeography", report["scenarios"]["anyGeography"]),
+        ("allGeographies", report["scenarios"]["allGeographies"]),
+    ):
+        graph = graphs[label]
+        assert graph["autoMatchRows"] == outcome["autoMatchedPairs"]
+        assert graph["reviewEntityRows"] == outcome["reviewEntityRows"]
+        assert graph["autoBOneToOneViolations"] == 0
+        assert graph["duplicateRankOneARows"] == 0
+        assert graph["inconsistentTopCollisionFlags"] == 0
+        assert graph["rankOneRows"] == (
+            graph["autoMatchRows"] + graph["reviewEntityRows"]
+        )
+        assert graph["sharedCandidateBEntities"] >= (
+            graph["sharedTopBEntities"]
+        )
+
     baseline = report["baseline"]
     assert baseline["correctAutoMatchedPairs"] + baseline[
         "incorrectAutoMatchedPairs"
