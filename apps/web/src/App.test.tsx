@@ -1049,6 +1049,40 @@ describe("Samewise vertical slice", () => {
     expect(mappingLeaveWouldWarn()).toBe(false);
   });
 
+  it.each([
+    { caseName: "foreign run", field: "runId", error: "did not match this reconciliation" },
+    { caseName: "foreign source", field: "datasets", error: "different source datasets" },
+    { caseName: "altered matching plan", field: "mappings", error: "submitted setup" },
+    { caseName: "stale matched results", field: "summary", error: "did not clear" },
+  ] as const)("SW-063 rejects $caseName before a matcher call", async ({ field, error }) => {
+    const initial = runView({
+      stage: "mapping", summary: null, matcherVersion: null,
+      matcherProvenance: null,
+    });
+    const mapped = {
+      ...initial,
+      [field]: field === "runId" ? "run-unrelated"
+        : field === "datasets"
+          ? { ...initial.datasets, B: { ...profile("B"), sha256: "c".repeat(64) } }
+          : field === "mappings"
+            ? [{ ...mapping, label: "Unrequested mapping" }, comparison]
+            : { matched: 1, needsReview: 0, onlyA: 0, onlyB: 0 },
+    };
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/mappings")) return new Response(JSON.stringify(mapped));
+      throw new Error(`Unexpected matcher request ${url}`);
+    }));
+    render(<App initialRun={initial} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm setup & run matching" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(error);
+    expect(requests).toEqual(["PUT /api/runs/run-1/mappings"]);
+    expect(screen.getByRole("heading", { name: "Set up matching." })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Matching complete." })).not.toBeInTheDocument();
+  });
+
   it.each(["nothing changed during save", "newer local edit"] as const)(
     "reconciles the normalized save acknowledgement with %s", async (scenario) => {
       const original: RunSummary["mappings"][number] = { ...mapping };
