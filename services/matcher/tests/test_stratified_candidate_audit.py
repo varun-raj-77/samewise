@@ -62,6 +62,18 @@ def test_false_pair_categories_are_exhaustive_and_source_only_visible() -> None:
     assert strict["truePairs"] <= report["knownTruePairs"]
 
 
+def test_new_one_sided_hard_negatives_reach_candidate_evaluation() -> None:
+    result = inspect_stratified_recall(1000, seed=7201)
+    for policy in ("baselineWithAnyGeography", "baselineWithAllGeographies"):
+        groups = result["policyMetrics"][policy]["falsePairCategories"]
+        assert groups["oneSourceOnly"] > 0
+        assert groups["bothSourceOnly"] > 0
+        assert groups["wrongOverlapPair"] > 0
+        assert sum(groups.values()) == (
+            result["policyMetrics"][policy]["falsePairs"]
+        )
+
+
 def test_replay_is_independent_of_report_generation_order() -> None:
     first = inspect_stratified_recall(20, seed=7201)
     again = inspect_stratified_recall(20, seed=7201)
