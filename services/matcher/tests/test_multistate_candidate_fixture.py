@@ -32,6 +32,30 @@ def test_fixture_has_exact_complete_overlap_and_source_only_truth() -> None:
     )
 
 
+def test_hidden_truth_strata_cover_every_real_link_only() -> None:
+    fixture = generate_multistate_fixture(1000)
+    assert len(fixture.truth_strata) == 600
+    assert frozenset(fixture.truth_strata) == fixture.true_pairs
+    assert all(len(tags) == 2 for tags in fixture.truth_strata.values())
+    assert all(
+        ("full_rebrand" in tags) != ("name_continuity" in tags)
+        for tags in fixture.truth_strata.values()
+    )
+    for family, expected in (
+        ("full_rebrand", fixture.corruption_counts["fullRebrands"]),
+        ("missing_state", fixture.corruption_counts["missingStateTrue"]),
+        ("changed_state", fixture.corruption_counts["changedStateTrue"]),
+        ("moved_address", fixture.corruption_counts["movedTrue"]),
+    ):
+        assert sum(
+            family in tags for tags in fixture.truth_strata.values()
+        ) == expected
+    # An overlapping record can be a full rebrand AND have a missing state.
+    # These slices are not disjoint, so their recall rates must not be summed.
+    for row in fixture.a_rows + fixture.b_rows:
+        assert not any("strata" in key or "corruption" in key for key in row)
+
+
 def test_seed_changes_corruption_assignment_not_just_row_order() -> None:
     first = generate_multistate_fixture(1000, seed=7201)
     replay = generate_multistate_fixture(1000, seed=7201)
