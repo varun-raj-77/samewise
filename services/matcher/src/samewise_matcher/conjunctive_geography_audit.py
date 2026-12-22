@@ -13,6 +13,7 @@ from samewise_matcher.address_adversarial import (
     _mappings,
     _visible,
     adversarial_scenarios,
+    evaluate_adversarial_scenario,
 )
 from samewise_matcher.address_location_probe import (
     generate_address_location_candidates,
@@ -80,6 +81,14 @@ def compare_geographies() -> dict[str, Any]:
         new_true = strict.candidate_pairs & truth
         old_false = old.candidate_pairs - truth
         new_false = strict.candidate_pairs - truth
+        # Both decision audits use the actual frozen matcher, not a hypothetical
+        # scoring shortcut. Labels enter each evaluator only after ranking.
+        old_decisions = evaluate_adversarial_scenario(
+            scenario, geography_policy="any"
+        )
+        strict_decisions = evaluate_adversarial_scenario(
+            scenario, geography_policy="all"
+        )
         reports.append({
             "scenario": scenario.key,
             "confirmedCityAndState": scenario.include_region,
@@ -92,6 +101,24 @@ def compare_geographies() -> dict[str, Any]:
             "trueCandidatesLost": len(old_true - strict.candidate_pairs),
             "newTrueCandidates": len(new_true - old.candidate_pairs),
             "newFalseCandidates": len(new_false - old.candidate_pairs),
+            "originalNewWrongAutoMatches": old_decisions[
+                "newWrongAutoMatches"
+            ],
+            "conjunctiveNewWrongAutoMatches": strict_decisions[
+                "newWrongAutoMatches"
+            ],
+            "originalVisibleTruePairs": old_decisions[
+                "combinedVisibleTruth"
+            ],
+            "conjunctiveVisibleTruePairs": strict_decisions[
+                "combinedVisibleTruth"
+            ],
+            "originalReviewEntityRows": old_decisions[
+                "combinedReviewRows"
+            ],
+            "conjunctiveReviewEntityRows": strict_decisions[
+                "combinedReviewRows"
+            ],
         })
     return {
         "auditVersion": AUDIT_VERSION,
