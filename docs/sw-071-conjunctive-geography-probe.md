@@ -38,6 +38,14 @@ The single-geography fixture cannot establish how much recall would change with 
 - Regular CI runs the audit, SW-022/024/025/026 baselines, SW-052/053/054 probes, Python lint/tests, frontend tests and web build.
 - Do not interpret these hand-authored scenario counts as real-world precision, recall, ranking quality, human review time, or statistical confidence.
 
+## Downstream matcher decision check
+
+The same audit now runs both candidate policies through the **existing frozen matcher scoring and decision assembly**. It reports newly incorrect automatic matches, visible true pairs and review-row demand separately from candidate-generation truth and false-candidate counts.
+
+The test gates enforce that the cross-state lookalike no longer becomes a *new* automatic identity match when all confirmed geographies are required. They also enforce an equally important limitation: **single-geography shared-building tenants can still become incorrect automatic matches under either rule**. A stricter candidate key alone cannot replace SW-054's proposed review-first eligibility gate.
+
+These are explicitly hand-authored synthetic counterexamples, not calibrated rates, user-label evidence or an authoritative end-to-end match-quality benchmark.
+
 ## Product decision
 
 This is **candidate-generation research only**. SW-054's separate review-first experiment and existing same-name baseline false automatic match remain unresolved. The next production discussion requires held-out mixed-corruption data, one-to-one collision evidence, matcher-version provenance and a safe rule for showing candidate alternatives. No change to production scoring, matching thresholds, identity decisions, survivorship, uploads, API, Railway, or deployment.
