@@ -107,10 +107,10 @@ jobs:
           uv run --project services/matcher python -m samewise_matcher.multistate_candidate_benchmark --sizes 1000 10000 --seed 7201
           uv run --project services/matcher python -m samewise_matcher.multistate_candidate_benchmark --sizes 1000 --seed 7301
 
-      - name: SW-073 frozen matcher decisions on incomplete multistate overlap
+      - name: SW-074 enforce one-to-one auto assignments and collision evidence
         run: |
-          uv run --project services/matcher python -m samewise_matcher.multistate_decision_audit --sizes 1000 --seeds 7201 7301
-          uv run --project services/matcher python -m samewise_matcher.multistate_decision_audit --sizes 10000 --seeds 7201
+          uv run --project services/matcher python -m samewise_matcher.multistate_decision_audit --sizes 1000 --seeds 7201 7301 --enforce-graph-gates
+          uv run --project services/matcher python -m samewise_matcher.multistate_decision_audit --sizes 10000 --seeds 7201 --enforce-graph-gates
 
       - name: Build production web app
         run: pnpm --filter @samewise/web build
