@@ -10,7 +10,11 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from typing import Literal
 
+from samewise_matcher.conjunctive_geography_probe import (
+    generate_conjunctive_address_candidates,
+)
 from samewise_matcher.address_location_probe import (
     generate_address_location_candidates,
 )
@@ -199,7 +203,10 @@ def _visible(row: LabeledRecord, side: str) -> dict[str, str]:
 
 
 def evaluate_adversarial_scenario(
-    scenario: Scenario, *, max_bucket_pair_count: int = 100
+    scenario: Scenario,
+    *,
+    max_bucket_pair_count: int = 100,
+    geography_policy: Literal["any", "all"] = "any",
 ) -> dict[str, object]:
     """Evaluate actual matcher behavior before revealing canonical identities."""
 
@@ -209,7 +216,12 @@ def evaluate_adversarial_scenario(
     baseline = generate_candidates(
         A_HEADERS, a_rows, B_HEADERS, b_rows, mappings, CandidateEngineConfig()
     )
-    probe = generate_address_location_candidates(
+    generator = (
+        generate_address_location_candidates
+        if geography_policy == "any"
+        else generate_conjunctive_address_candidates
+    )
+    probe = generator(
         A_HEADERS, a_rows, B_HEADERS, b_rows, mappings,
         max_bucket_pair_count=max_bucket_pair_count,
     )
@@ -280,6 +292,7 @@ def evaluate_adversarial_scenario(
     }
     return {
         "adversarialVersion": ADVERSARIAL_VERSION,
+        "addressGeographyPolicy": geography_policy,
         "scenario": scenario.key,
         "description": scenario.description,
         "candidateEngineVersion": baseline.engineVersion,
