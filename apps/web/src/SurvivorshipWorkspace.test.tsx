@@ -294,6 +294,38 @@ describe("merge plan workspace", () => {
     },
   );
 
+  it("SW-066 rejects a foreign manual-value resolution response", async () => {
+    const current = reviewableConflicts();
+    const onRun = vi.fn();
+    const onError = vi.fn();
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes("/conflicts?")) {
+        return new Response(JSON.stringify(conflictResponse()));
+      }
+      if (url.includes("/resolutions")) {
+        return new Response(JSON.stringify(run({
+          datasets: { ...current.datasets, B: {
+            ...source("B"), sha256: "c".repeat(64),
+          } },
+        })));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    render(<SurvivorshipWorkspace run={current} busy={false} onRun={onRun}
+      onBusy={vi.fn()} onError={onError} onReview={vi.fn()}
+      onBack={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.click(screen.getByText("Review 2 exceptions"));
+    fireEvent.click(await screen.findByRole("button", { name: "Use A" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(
+      "Field-resolution acknowledgement did not match the current reconciliation evidence.",
+    ));
+    expect(requests.filter((url) => url.includes("/resolutions"))).toHaveLength(1);
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
   it("rejects an apply response from another run without replacing the authoritative state", async () => {
     const onRun = vi.fn();
     const onError = vi.fn();
