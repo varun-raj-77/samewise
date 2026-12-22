@@ -12,7 +12,7 @@ from samewise_matcher.multistate_candidate_fixture import (
 
 def test_fixture_has_exact_complete_overlap_and_source_only_truth() -> None:
     fixture = generate_multistate_fixture(1000)
-    assert FIXTURE_VERSION.startswith("sw-076-")
+    assert FIXTURE_VERSION.startswith("sw-078-")
     assert len(fixture.a_rows) == len(fixture.b_rows) == 1000
     assert len(fixture.true_pairs) == 600
     assert fixture.corruption_counts["overlap"] == 600
@@ -54,6 +54,46 @@ def test_hidden_truth_strata_cover_every_real_link_only() -> None:
     # These slices are not disjoint, so their recall rates must not be summed.
     for row in fixture.a_rows + fixture.b_rows:
         assert not any("strata" in key or "corruption" in key for key in row)
+
+
+def test_one_sided_source_only_hard_negatives_have_real_overlap_targets() -> None:
+    fixture = generate_multistate_fixture(1000, seed=7201)
+    assert fixture.corruption_counts["aOnlyAgainstOverlappingB"] == 40
+    assert fixture.corruption_counts["bOnlyAgainstOverlappingA"] == 40
+    overlap_a = {a for a, _ in fixture.true_pairs}
+    overlap_b = {b for _, b in fixture.true_pairs}
+    a_only = [
+        row for row in fixture.a_rows if row["id"] not in overlap_a
+    ]
+    b_only = [
+        row for row in fixture.b_rows if row["id"] not in overlap_b
+    ]
+    real_a = [
+        row for row in fixture.a_rows if row["id"] in overlap_a
+    ]
+    real_b = [
+        row for row in fixture.b_rows if row["id"] in overlap_b
+    ]
+    assert sum(
+        any(
+            a["street"].casefold() == b["address"].casefold()
+            and a["city"].casefold() == b["locality"].casefold()
+            and a["state"].casefold() == b["region"].casefold()
+            for b in real_b
+        )
+        for a in a_only
+    ) >= 40
+    assert sum(
+        any(
+            a["street"].casefold() == b["address"].casefold()
+            and a["city"].casefold() == b["locality"].casefold()
+            and a["state"].casefold() == b["region"].casefold()
+            for a in real_a
+        )
+        for b in b_only
+    ) >= 40
+    # Copying street/geography is not proof of identity.
+    assert len(fixture.true_pairs) == 600
 
 
 def test_seed_changes_corruption_assignment_not_just_row_order() -> None:
