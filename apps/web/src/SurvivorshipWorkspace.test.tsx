@@ -113,6 +113,56 @@ describe("merge plan workspace", () => {
     expect(screen.getByText("All merge differences have an explicit outcome.")).toBeInTheDocument();
   });
 
+  it.each([
+    "wrong preview token",
+    "incorrect applied count",
+    "incorrect persisted policy",
+    "missing echoed preview",
+  ] as const)("SW-068 rejects %s on an otherwise successful Apply", async (scenario) => {
+    const approved = previewResponse();
+    const persisted = {
+      contractVersion: "1.0.0" as const,
+      schemaVersion: "survivorship-policy-v1" as const,
+      policyVersion: approved.policyVersion,
+      configuredAt: "2026-12-22T12:00:00.000Z",
+      fieldPolicies: [
+        { semanticField: "phone", strategy: "prefer_non_null" as const, ruleId: "rule-1-phone" },
+      ],
+    };
+    const responseRun = run({
+      survivorshipPolicy: scenario === "incorrect persisted policy"
+        ? { ...persisted, fieldPolicies: [
+          { semanticField: "phone", strategy: "keep_both" as const, ruleId: "rule-1-phone" },
+        ] } : persisted,
+    });
+    const response = {
+      run: responseRun,
+      appliedCount: scenario === "incorrect applied count" ? 0 : 1,
+      preview: scenario === "missing echoed preview" ? undefined
+        : scenario === "wrong preview token"
+          ? { ...approved, previewToken: "b".repeat(64) } : approved,
+    };
+    const onRun = vi.fn();
+    const onError = vi.fn();
+    const fetchMock = vi.fn(async (input: string | URL | Request) =>
+      new Response(JSON.stringify(String(input).endsWith("preview") ? approved : response)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SurvivorshipWorkspace run={run()} busy={false}
+      onRun={onRun} onBusy={vi.fn()} onError={onError}
+      onReview={vi.fn()} onBack={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply merge plan" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(
+      "Merge-plan apply did not confirm the reviewed policy and impact.",
+    ));
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("does not resurrect an obsolete preview that completes after a rule edit", async () => {
     let resolveResponse!: (response: Response) => void;
     const request = new Promise<Response>((resolve) => { resolveResponse = resolve; });
