@@ -21,6 +21,7 @@
 - [SW-073 downstream multistate matcher audit](sw-073-multistate-decision-audit.md): quantify true/false automatic identities, lost alternatives and review-first workload with hidden overlap truth.
 - [SW-074 B-side assignment graph audit](sw-074-assignment-graph-conflict-audit.md): check one-to-one automatic B ownership, shared top choices and contested review alternatives.
 - [SW-075 automatic-match threshold counterexamples](sw-075-automatic-threshold-counterexamples.md): audit whether stricter auto thresholds really suppress source-only identity mistakes and what reviews remain.
+- [SW-076 corruption-sliced candidate recall](sw-076-corruption-sliced-candidate-recall.md): evaluate rebrands, missing fields and complete source-only false-pair types with explicit truth denominators.
 - [Social preview](assets/social-preview.png): GitHub-ready image; [editable SVG source](assets/social-preview.svg). Render with `node scripts/render-social-preview.mjs` after setting `SAMEWISE_RUNTIME_NODE_MODULES` to the existing Playwright module directory.
 
 ## Design decisions
