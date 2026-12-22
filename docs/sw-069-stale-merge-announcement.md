@@ -9,7 +9,7 @@ This is especially important for users navigating dense identity and field-survi
 ## Change
 
 - Record the run-scope identity when displaying a successful **preview** announcement.
-- Hide that preview-only announcement immediately when the current run's authoritative snapshot changes, including same-run review/conflict/merge-rule changes.
+- Hide that preview-only announcement immediately when the current run's authoritative snapshot changes, including same-run review/conflict/merge-rule changes, **or when the user edits the local rule draft and invalidates the preview**.
 - Switching back to an earlier snapshot does not resurrect stale preview text.
 - Do not suppress confirmed successful **Apply**, manual resolution, or clear-resolution feedback after those operations update authoritative state.
 - Preserve existing asynchronous preview generation guards, explicit Apply, conflict matching and immutable source data.
