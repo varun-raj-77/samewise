@@ -17,7 +17,9 @@ export function validateSemanticProposalScope(
   };
   const a = run.datasets.A;
   const b = run.datasets.B;
-  if (!a || !b || response.proposal.runId !== run.runId) fail();
+  if (!a || !b || response.proposal.runId !== run.runId) {
+    throw new Error("Recommended field mappings did not match the uploaded datasets.");
+  }
 
   const leftColumns = new Set(a.columns.map((column) => column.name));
   const rightColumns = new Set(b.columns.map((column) => column.name));
