@@ -23,10 +23,10 @@ from samewise_matcher.conjunctive_geography_probe import (
 )
 from samewise_matcher.explainable_matcher import (
     MatcherConfig,
+    ScoredPair,
     build_match_result,
     score_candidate,
     score_generated_candidates,
-    ScoredPair,
 )
 from samewise_matcher.multistate_candidate_fixture import (
     A_HEADERS, B_HEADERS, FIXTURE_VERSION, generate_multistate_fixture,
