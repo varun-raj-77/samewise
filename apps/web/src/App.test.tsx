@@ -1283,6 +1283,34 @@ describe("Samewise vertical slice", () => {
     expect(screen.getByLabelText("Mapping label")).toHaveValue("name");
   });
 
+  it("SW-069 never adopts an out-of-schema mapping after a suggestion acceptance", async () => {
+    const acceptedMapping = {
+      ...mapping, mappingId: "mapping-suggestion-1",
+      bColumn: "fabricated", label: "Invented field",
+    };
+    const acceptedProposal = proposal({
+      status: "accepted",
+      finalMapping: acceptedMapping,
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(suggestionResponse())))
+      .mockResolvedValueOnce(new Response(JSON.stringify(
+        suggestionResponse(acceptedProposal, [acceptedMapping]),
+      )));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App initialRun={runView({ stage: "mapping", mappings: [] })}
+      initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Get recommended setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use recommended setup" }));
+    expect(await screen.findByText(
+      /Recommended field mappings did not match the uploaded datasets/,
+    )).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Invented field")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm setup & run matching" }))
+      .toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps manual setup available without accepting a recommendation", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(suggestionResponse()), { status: 201, headers: { "Content-Type": "application/json" } })));
     render(<App initialRun={runView({ mappings: [] })} initialScreen="mapping" />);
