@@ -11,7 +11,7 @@ import json
 import random
 from dataclasses import dataclass
 
-FIXTURE_VERSION = "sw-072-multistate-heldout-v0.1.0"
+FIXTURE_VERSION = "sw-076-stratified-multistate-heldout-v0.2.0"
 
 A_HEADERS = ["id", "organization", "street", "city", "state"]
 B_HEADERS = ["id", "company", "address", "locality", "region"]
@@ -37,6 +37,7 @@ class MultistateFixture:
     a_rows: list[dict[str, str]]
     b_rows: list[dict[str, str]]
     true_pairs: frozenset[tuple[str, str]]
+    truth_strata: dict[tuple[str, str], tuple[str, ...]]
     corruption_counts: dict[str, int]
     fingerprint: str
 
@@ -69,6 +70,7 @@ def generate_multistate_fixture(
     a_rows: list[dict[str, str]] = []
     b_rows: list[dict[str, str]] = []
     truth: set[tuple[str, str]] = set()
+    truth_strata: dict[tuple[str, str], tuple[str, ...]] = {}
     controls = {
         "overlap": overlap, "aOnly": source_only, "bOnly": source_only,
         "fullRebrands": 0, "missingStateTrue": 0,
@@ -92,14 +94,18 @@ def generate_multistate_fixture(
         })
         b_state = state
         b_site = site
+        location_change = "stable_location"
         roll = rng.random()
         if roll < 0.10:
+            location_change = "missing_state"
             b_state = ""
             controls["missingStateTrue"] += 1
         elif roll < 0.20:
+            location_change = "changed_state"
             b_state = _different_state(state)
             controls["changedStateTrue"] += 1
         elif roll < 0.28:
+            location_change = "moved_address"
             b_site = site + rows_per_side * 4
             controls["movedTrue"] += 1
 
@@ -117,6 +123,10 @@ def generate_multistate_fixture(
             "region": b_state,
         })
         truth.add((a_id, b_id))
+        truth_strata[(a_id, b_id)] = (
+            "full_rebrand" if renamed else "name_continuity",
+            location_change,
+        )
 
     # A-only source entities: location values are valid visible records but
     # have NO matching B entity. First groups are deliberately cross-state
@@ -161,9 +171,11 @@ def generate_multistate_fixture(
     rng.shuffle(a_rows)
     rng.shuffle(b_rows)
     fingerprint = hashlib.sha256(json.dumps(
-        {"a": a_rows, "b": b_rows, "truth": sorted(truth)},
+        {"a": a_rows, "b": b_rows, "truth": sorted(truth),
+         "strata": sorted((a, b, list(tags))
+                          for (a, b), tags in truth_strata.items())},
         sort_keys=True, separators=(",", ":"),
     ).encode()).hexdigest()
     return MultistateFixture(
-        a_rows, b_rows, frozenset(truth), controls, fingerprint,
+        a_rows, b_rows, frozenset(truth), truth_strata, controls, fingerprint,
     )

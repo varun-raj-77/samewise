@@ -117,6 +117,11 @@ jobs:
           uv run --project services/matcher python -m samewise_matcher.adversarial_threshold_sweep --geography-policy any
           uv run --project services/matcher python -m samewise_matcher.adversarial_threshold_sweep --geography-policy all
 
+      - name: SW-076 corruption-sliced recall and source-only false-pair audit
+        run: |
+          uv run --project services/matcher python -m samewise_matcher.stratified_candidate_audit --sizes 1000 --seeds 7201 7301
+          uv run --project services/matcher python -m samewise_matcher.stratified_candidate_audit --sizes 10000 --seeds 7201
+
       - name: Build production web app
         run: pnpm --filter @samewise/web build
 

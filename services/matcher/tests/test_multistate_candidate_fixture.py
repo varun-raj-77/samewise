@@ -12,7 +12,7 @@ from samewise_matcher.multistate_candidate_fixture import (
 
 def test_fixture_has_exact_complete_overlap_and_source_only_truth() -> None:
     fixture = generate_multistate_fixture(1000)
-    assert FIXTURE_VERSION.startswith("sw-072-")
+    assert FIXTURE_VERSION.startswith("sw-076-")
     assert len(fixture.a_rows) == len(fixture.b_rows) == 1000
     assert len(fixture.true_pairs) == 600
     assert fixture.corruption_counts["overlap"] == 600
@@ -30,6 +30,30 @@ def test_fixture_has_exact_complete_overlap_and_source_only_truth() -> None:
         "entity" not in row and "truth" not in row and "canonical" not in row
         for row in fixture.a_rows + fixture.b_rows
     )
+
+
+def test_hidden_truth_strata_cover_every_real_link_only() -> None:
+    fixture = generate_multistate_fixture(1000)
+    assert len(fixture.truth_strata) == 600
+    assert frozenset(fixture.truth_strata) == fixture.true_pairs
+    assert all(len(tags) == 2 for tags in fixture.truth_strata.values())
+    assert all(
+        ("full_rebrand" in tags) != ("name_continuity" in tags)
+        for tags in fixture.truth_strata.values()
+    )
+    for family, expected in (
+        ("full_rebrand", fixture.corruption_counts["fullRebrands"]),
+        ("missing_state", fixture.corruption_counts["missingStateTrue"]),
+        ("changed_state", fixture.corruption_counts["changedStateTrue"]),
+        ("moved_address", fixture.corruption_counts["movedTrue"]),
+    ):
+        assert sum(
+            family in tags for tags in fixture.truth_strata.values()
+        ) == expected
+    # An overlapping record can be a full rebrand AND have a missing state.
+    # These slices are not disjoint, so their recall rates must not be summed.
+    for row in fixture.a_rows + fixture.b_rows:
+        assert not any("strata" in key or "corruption" in key for key in row)
 
 
 def test_seed_changes_corruption_assignment_not_just_row_order() -> None:
