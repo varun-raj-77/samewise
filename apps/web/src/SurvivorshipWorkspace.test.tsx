@@ -138,6 +138,26 @@ describe("merge plan workspace", () => {
     expect(screen.getByRole("combobox", { name: "Rule for Email" })).toBeDisabled();
   });
 
+  it("SW-069 removes outdated preview text immediately after local rule edits", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify(previewResponse())));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Harness />);
+    const phoneRule = screen.getByRole("combobox", { name: "Rule for Phone" });
+    fireEvent.change(phoneRule, { target: { value: "prefer_non_null" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    const text = "Merge plan preview: 1 will be handled; 1 will remain unresolved.";
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    fireEvent.change(phoneRule, { target: { value: "keep_both" } });
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+    fireEvent.change(phoneRule, { target: { value: "prefer_non_null" } });
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("SW-069 hides an outdated preview announcement after same-run state changes", async () => {
     const initial = run();
     vi.stubGlobal("fetch", vi.fn(async () =>
