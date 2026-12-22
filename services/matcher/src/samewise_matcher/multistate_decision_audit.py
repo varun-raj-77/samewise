@@ -26,15 +26,12 @@ from samewise_matcher.explainable_matcher import (
     build_match_result,
     score_candidate,
     score_generated_candidates,
+    ScoredPair,
 )
 from samewise_matcher.multistate_candidate_fixture import (
     A_HEADERS, B_HEADERS, FIXTURE_VERSION, generate_multistate_fixture,
 )
-from samewise_matcher.workflow_models import (
-    BlockingEvidenceView,
-    MatcherResult,
-    ScoredPair,
-)
+from samewise_matcher.workflow_models import BlockingEvidenceView, MatcherResult
 
 AUDIT_VERSION = "sw-073-multistate-decision-audit-v0.1.0"
 
