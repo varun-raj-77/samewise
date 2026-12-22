@@ -894,6 +894,43 @@ describe("Samewise vertical slice", () => {
     expect(requests).toEqual(["PUT /api/runs/run-1/mappings", "POST /api/runs/run-1/match"]);
   });
 
+  it.each([
+    { caseName: "foreign source", kind: "source", error: "different source datasets" },
+    { caseName: "wrong matching plan", kind: "plan", error: "saved matching setup" },
+    { caseName: "unverified matcher", kind: "provenance", error: "confirmed matcher evidence" },
+    { caseName: "missing results", kind: "summary", error: "confirmed matcher evidence" },
+  ] as const)("SW-064 blocks $caseName in a success response", async ({ kind, error }) => {
+    const saved = runView({
+      stage: "mapping", summary: null, matcherVersion: null,
+      matcherProvenance: null,
+    });
+    const normalResult = runView();
+    const result = kind === "source"
+      ? { ...normalResult, datasets: {
+        ...normalResult.datasets,
+        B: { ...profile("B"), sha256: "c".repeat(64) },
+      } }
+      : kind === "plan"
+        ? { ...normalResult, mappings: [{ ...mapping, label: "Unrequested setup" }, comparison] }
+        : kind === "provenance"
+          ? { ...normalResult, matcherProvenance: null }
+          : { ...normalResult, summary: null };
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/mappings")) return new Response(JSON.stringify(saved));
+      if (url.endsWith("/match")) return new Response(JSON.stringify(result));
+      throw new Error(`Unexpected request ${url}`);
+    }));
+    render(<App initialRun={saved} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm setup & run matching" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(error);
+    expect(requests).toEqual(["PUT /api/runs/run-1/mappings", "POST /api/runs/run-1/match"]);
+    expect(screen.getByRole("heading", { name: "Set up matching." })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Matching complete." })).not.toBeInTheDocument();
+  });
+
   it.each(["completed", "broken response body", "different plan", "different source", "different run", "unfinished", "no matcher provenance"] as const)(
     "checks an interrupted match using only a same-plan completed readback (%s)", async (scenario) => {
       const saved = runView({ stage: "mapping", summary: null, matcherVersion: null, matcherProvenance: null });
