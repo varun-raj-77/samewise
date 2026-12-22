@@ -123,6 +123,42 @@ describe("merge plan workspace", () => {
     expect(screen.queryByRole("heading", { name: "Merge plan preview" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    { reason: "foreign semantic field", change: (value: ReturnType<typeof previewResponse>) => {
+      value.fields[0]!.semanticField = "email";
+      value.fields[0]!.label = "Email";
+    } },
+    { reason: "unrequested extra mapping", change: (value: ReturnType<typeof previewResponse>) => {
+      value.configuredFields = 2;
+    } },
+    { reason: "inconsistent impact totals", change: (value: ReturnType<typeof previewResponse>) => {
+      value.willHandle = 2;
+    } },
+    { reason: "changed semantic label", change: (value: ReturnType<typeof previewResponse>) => {
+      value.fields[0]!.label = "Different meaning";
+    } },
+  ])("SW-067 blocks $reason in a merge preview", async ({ change }) => {
+    const response = previewResponse();
+    change(response);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(response)));
+    const onError = vi.fn();
+    const onRun = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SurvivorshipWorkspace run={run()} busy={false}
+      onRun={onRun} onBusy={vi.fn()} onError={onError}
+      onReview={vi.fn()} onBack={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(
+      "Merge preview did not describe the selected fields and reconciliation.",
+    ));
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
   it("locks rule selectors while a merge-plan request is pending", async () => {
     const request = new Promise<Response>(() => undefined);
     vi.stubGlobal("fetch", vi.fn().mockReturnValue(request));
