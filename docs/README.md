@@ -23,6 +23,7 @@
 - [SW-075 automatic-match threshold counterexamples](sw-075-automatic-threshold-counterexamples.md): audit whether stricter auto thresholds really suppress source-only identity mistakes and what reviews remain.
 - [SW-076 corruption-sliced candidate recall](sw-076-corruption-sliced-candidate-recall.md): evaluate rebrands, missing fields and complete source-only false-pair types with explicit truth denominators.
 - [SW-077 stratified matcher visibility](sw-077-stratified-matcher-visibility.md): distinguish candidate misses, pruned review alternatives and wrong automatic identities for each corruption family.
+- [SW-078 one-sided unmatched negatives](sw-078-one-sided-source-only-negatives.md): ensure source-only businesses are challenged against real overlapping counterparts in hidden-truth evaluation.
 - [Social preview](assets/social-preview.png): GitHub-ready image; [editable SVG source](assets/social-preview.svg). Render with `node scripts/render-social-preview.mjs` after setting `SAMEWISE_RUNTIME_NODE_MODULES` to the existing Playwright module directory.
 
 ## Design decisions
