@@ -94,6 +94,7 @@ describe("merge plan workspace", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("button", { name: "Continue to Export" })).toBeInTheDocument();
     expect(screen.getByText("All merge differences have an explicit outcome.")).toBeInTheDocument();
+    expect(screen.getByText("Merge plan applied to 2 differences.")).toBeInTheDocument();
   });
 
   it("does not resurrect an obsolete preview that completes after a rule edit", async () => {
@@ -135,6 +136,54 @@ describe("merge plan workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
     expect(screen.getByRole("combobox", { name: "Rule for Phone" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "Rule for Email" })).toBeDisabled();
+  });
+
+  it("SW-069 removes outdated preview text immediately after local rule edits", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify(previewResponse())));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Harness />);
+    const phoneRule = screen.getByRole("combobox", { name: "Rule for Phone" });
+    fireEvent.change(phoneRule, { target: { value: "prefer_non_null" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    const text = "Merge plan preview: 1 will be handled; 1 will remain unresolved.";
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    fireEvent.change(phoneRule, { target: { value: "keep_both" } });
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+    fireEvent.change(phoneRule, { target: { value: "prefer_non_null" } });
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("SW-069 hides an outdated preview announcement after same-run state changes", async () => {
+    const initial = run();
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify(previewResponse()))));
+    const props = {
+      busy: false, onRun: vi.fn(), onBusy: vi.fn(), onError: vi.fn(),
+      onReview: vi.fn(), onBack: vi.fn(), onContinue: vi.fn(),
+    };
+    const { rerender } = render(<SurvivorshipWorkspace run={initial} {...props} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    expect(await screen.findByText(
+      "Merge plan preview: 1 will be handled; 1 will remain unresolved.",
+    )).toBeInTheDocument();
+    rerender(<SurvivorshipWorkspace run={run({
+      conflictSummary: { ...initial.conflictSummary, resolved: 1, unresolved: 1 },
+    })} {...props} />);
+    expect(screen.queryByText(
+      "Merge plan preview: 1 will be handled; 1 will remain unresolved.",
+    )).not.toBeInTheDocument();
+    rerender(<SurvivorshipWorkspace run={initial} {...props} />);
+    expect(screen.queryByText(
+      "Merge plan preview: 1 will be handled; 1 will remain unresolved.",
+    )).not.toBeInTheDocument();
   });
 
   it("SW-067 invalidates a completed preview after same-run authority changes", async () => {
