@@ -4,8 +4,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunSummary } from "@samewise/contracts";
 import { SurvivorshipWorkspace } from "./SurvivorshipWorkspace.js";
 
+function source(side: "A" | "B"): NonNullable<RunSummary["datasets"]["A"]> {
+  return {
+    contractVersion: "1.0.0",
+    datasetId: `dataset-${side}`,
+    side,
+    originalFilename: `${side.toLowerCase()}.csv`,
+    sha256: (side === "A" ? "a" : "b").repeat(64),
+    rowCount: 1,
+    columns: [{
+      name: "name", inferredType: "string", nullCount: 0, nullRate: 0,
+      distinctCount: 1, distinctRate: 1, samples: ["Example"],
+    }],
+  };
+}
+
 function run(overrides: Partial<RunSummary> = {}): RunSummary {
-  return { contractVersion: "1.0.0", projectionVersion: "1.0.0", runId: "run-1", stage: "resolution", datasets: {}, mappings: [
+  return { contractVersion: "1.0.0", projectionVersion: "1.0.0", runId: "run-1", stage: "resolution", datasets: { A: source("A"), B: source("B") }, mappings: [
     { mappingId: "name", label: "Name", aColumn: "name", bColumn: "name", useForMatching: true, includeInMerge: false, normalizer: "text" },
     { mappingId: "phone", label: "Phone", aColumn: "phone", bColumn: "phone", useForMatching: false, includeInMerge: true, normalizer: "phone" },
     { mappingId: "email", label: "Email", aColumn: "email", bColumn: "email", useForMatching: false, includeInMerge: true, normalizer: "email" },
@@ -240,6 +255,75 @@ describe("merge plan workspace", () => {
     expect(screen.queryByRole("button", { name: "Use A" })).not.toBeInTheDocument();
     await act(async () => { resolveNext(new Response(JSON.stringify(conflictResponse("run-2")), { status: 200 })); await next; });
     expect(await screen.findByText("A from run-2")).toBeInTheDocument();
+  });
+
+  it.each(["foreign-source", "changed-mapping", "changed-matcher"] as const)(
+    "SW-066 rejects %s merge-plan apply acknowledgements", async (scenario) => {
+      const onRun = vi.fn();
+      const onError = vi.fn();
+      const current = run();
+      const altered = scenario === "foreign-source"
+        ? run({ datasets: { ...current.datasets, B: {
+          ...source("B"), sha256: "c".repeat(64),
+        } } })
+        : scenario === "changed-mapping"
+          ? run({ mappings: current.mappings.map((mapping) =>
+            mapping.mappingId === "phone" ? { ...mapping, includeInMerge: false } : mapping) })
+          : run({ matcherProvenance: {
+            ...current.matcherProvenance!,
+            matcherConfig: { frozen: true, unexpectedThreshold: 0.9 },
+          } });
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) =>
+        new Response(JSON.stringify(
+          String(input).endsWith("preview")
+            ? previewResponse()
+            : { run: altered, appliedCount: 1 },
+        ), { status: 200 })));
+      render(<SurvivorshipWorkspace run={current} busy={false} onRun={onRun}
+        onBusy={vi.fn()} onError={onError} onReview={vi.fn()}
+        onBack={vi.fn()} onContinue={vi.fn()} />);
+      fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+        target: { value: "prefer_non_null" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Apply merge plan" }));
+      await waitFor(() => expect(onError).toHaveBeenCalledWith(
+        "Field-resolution acknowledgement did not match the current reconciliation evidence.",
+      ));
+      expect(onRun).not.toHaveBeenCalled();
+    },
+  );
+
+  it("SW-066 rejects a foreign manual-value resolution response", async () => {
+    const current = reviewableConflicts();
+    const onRun = vi.fn();
+    const onError = vi.fn();
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes("/conflicts?")) {
+        return new Response(JSON.stringify(conflictResponse()));
+      }
+      if (url.includes("/resolutions")) {
+        return new Response(JSON.stringify(run({
+          datasets: { ...current.datasets, B: {
+            ...source("B"), sha256: "c".repeat(64),
+          } },
+        })));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    render(<SurvivorshipWorkspace run={current} busy={false} onRun={onRun}
+      onBusy={vi.fn()} onError={onError} onReview={vi.fn()}
+      onBack={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.click(screen.getByText("Review 2 exceptions"));
+    fireEvent.click(await screen.findByRole("button", { name: "Use A" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(
+      "Field-resolution acknowledgement did not match the current reconciliation evidence.",
+    ));
+    expect(requests.filter((url) => url.includes("/resolutions"))).toHaveLength(1);
+    expect(onRun).not.toHaveBeenCalled();
   });
 
   it("rejects an apply response from another run without replacing the authoritative state", async () => {
