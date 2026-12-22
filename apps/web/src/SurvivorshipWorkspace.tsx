@@ -81,7 +81,16 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
   const preview = previewState?.generation === previewGeneration.current
     && previewState.scope === runScope.current
     && previewState.data.runId === run.runId ? previewState.data : null;
-  const [announcement, setAnnouncement] = useState("");
+  // Announcements are evidence too: a preview or successful mutation message
+  // must not outlive the authoritative snapshot it actually described.
+  const [announcementState, setAnnouncementState] = useState<{
+    scope: object; text: string;
+  } | null>(null);
+  const announcement = announcementState?.scope === runScope.current
+    ? announcementState.text : "";
+  function announce(text: string) {
+    setAnnouncementState({ scope: runScope.current, text });
+  }
   const [pagination, setPagination] = useState({ runId: run.runId, offset: 0, resolvedOffset: 0 });
   const offset = pagination.runId === run.runId ? pagination.offset : 0;
   const resolvedOffset = pagination.runId === run.runId ? pagination.resolvedOffset : 0;
@@ -180,7 +189,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
         if (value.runId !== run.runId) throw new Error("Merge preview did not match the active reconciliation.");
         setPreviewState({ generation, scope: requestScope, data: value });
-        setAnnouncement(`Merge plan preview: ${value.willHandle} will be handled; ${value.willRemain} will remain unresolved.`);
+        announce(`Merge plan preview: ${value.willHandle} will be handled; ${value.willRemain} will remain unresolved.`);
       } else {
         const value = await response.json() as { run: unknown; appliedCount: number };
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
@@ -189,7 +198,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         validateSurvivorshipMutationAcknowledgement(run, updated);
         onRun(updated);
         invalidatePreview();
-        setAnnouncement(`Merge plan applied to ${value.appliedCount} differences.`);
+        announce(`Merge plan applied to ${value.appliedCount} differences.`);
       }
     } catch (error) {
       if (runScope.current === requestScope && generation === previewGeneration.current) {
@@ -217,7 +226,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
       if (runScope.current !== requestScope) return;
       validateSurvivorshipMutationAcknowledgement(run, updated);
       onRun(updated);
-      setAnnouncement("Manual value decision recorded.");
+      announce("Manual value decision recorded.");
     } catch (error) { if (runScope.current === requestScope) onError(error instanceof Error ? error.message : "Value decision failed."); }
     finally {
       if (runScope.current === requestScope && pendingBusyScope.current === requestScope) {
@@ -238,7 +247,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
       if (runScope.current !== requestScope) return;
       validateSurvivorshipMutationAcknowledgement(run, updated);
       onRun(updated);
-      setAnnouncement("Value decision cleared.");
+      announce("Value decision cleared.");
     } catch (error) { if (runScope.current === requestScope) onError(error instanceof Error ? error.message : "Could not clear the value decision."); }
     finally {
       if (runScope.current === requestScope && pendingBusyScope.current === requestScope) {
