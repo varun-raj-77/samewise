@@ -171,6 +171,37 @@ describe("merge plan workspace", () => {
       String(url).endsWith("/merge-plan-preview"))).toHaveLength(2);
   });
 
+  it("SW-068 releases a pending preview busy flag on same-run authoritative change", async () => {
+    let complete!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { complete = resolve; });
+    vi.stubGlobal("fetch", vi.fn(() => pending));
+    const original = run();
+    const onBusy = vi.fn();
+    const onRun = vi.fn();
+    const props = {
+      busy: false, onRun, onBusy, onError: vi.fn(),
+      onReview: vi.fn(), onBack: vi.fn(), onContinue: vi.fn(),
+    };
+    const { rerender } = render(<SurvivorshipWorkspace run={original} {...props} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    expect(onBusy).toHaveBeenCalledWith(true);
+    rerender(<SurvivorshipWorkspace run={run({
+      conflictSummary: { ...original.conflictSummary, resolved: 1, unresolved: 1 },
+    })} {...props} />);
+    expect(onBusy).toHaveBeenCalledWith(false);
+    expect(onBusy.mock.calls.filter(([flag]) => flag === false)).toHaveLength(1);
+    await act(async () => {
+      complete(new Response(JSON.stringify(previewResponse())));
+      await pending;
+    });
+    expect(onBusy.mock.calls.filter(([flag]) => flag === false)).toHaveLength(1);
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+  });
+
   it("SW-067 discards a late same-run preview after conflicting state changes", async () => {
     let finish!: (response: Response) => void;
     const response = new Promise<Response>((resolve) => { finish = resolve; });
