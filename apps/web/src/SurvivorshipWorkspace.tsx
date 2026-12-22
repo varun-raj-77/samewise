@@ -45,13 +45,28 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
   const unresolvedIdentity = run.reviewProgress.remaining + run.reviewProgress.deferred;
   const [draftState, setDraftState] = useState(() => ({ runId: run.runId, fields: savedRules(run) }));
   const draft = draftState.runId === run.runId ? draftState.fields : savedRules(run);
-  const [previewState, setPreviewState] = useState<{ generation: number; data: MergePlanPreview } | null>(null);
+  // This fingerprint captures the authoritative matcher and survivorship
+  // state, not transient component rendering or the locally edited rule draft.
+  // A same-run change must revoke any preview from an earlier snapshot.
+  const snapshotKey = JSON.stringify([
+    run.runId, run.datasets, run.mappingVersion, run.mappings,
+    run.matcherVersion, run.matcherProvenance, run.summary,
+    run.reviewProgress, run.conflictSummary, run.survivorshipPolicy,
+    run.trustedExportReadiness,
+  ]);
+  const [previewState, setPreviewState] = useState<{
+    generation: number; scope: object; data: MergePlanPreview;
+  } | null>(null);
   const previewGeneration = useRef(0);
-  // A request from an earlier run must not update this run, even after A → B → A.
-  const runScope = useRef({ runId: run.runId });
-  if (runScope.current.runId !== run.runId) runScope.current = { runId: run.runId };
-  const preview = previewState?.generation === previewGeneration.current && previewState.data.runId === run.runId
-    ? previewState.data : null;
+  // Scope is also rotated for same-run authoritative changes and A → B → A.
+  // Identical rerenders retain the same scope (important for busy-state UI).
+  const runScope = useRef({ runId: run.runId, snapshotKey });
+  if (runScope.current.snapshotKey !== snapshotKey) {
+    runScope.current = { runId: run.runId, snapshotKey };
+  }
+  const preview = previewState?.generation === previewGeneration.current
+    && previewState.scope === runScope.current
+    && previewState.data.runId === run.runId ? previewState.data : null;
   const [announcement, setAnnouncement] = useState("");
   const [pagination, setPagination] = useState({ runId: run.runId, offset: 0, resolvedOffset: 0 });
   const offset = pagination.runId === run.runId ? pagination.offset : 0;
@@ -149,7 +164,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         const value = MergePlanPreviewSchema.parse(await response.json());
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
         if (value.runId !== run.runId) throw new Error("Merge preview did not match the active reconciliation.");
-        setPreviewState({ generation, data: value });
+        setPreviewState({ generation, scope: requestScope, data: value });
         setAnnouncement(`Merge plan preview: ${value.willHandle} will be handled; ${value.willRemain} will remain unresolved.`);
       } else {
         const value = await response.json() as { run: unknown; appliedCount: number };

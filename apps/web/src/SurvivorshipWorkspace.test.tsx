@@ -137,6 +137,100 @@ describe("merge plan workspace", () => {
     expect(screen.getByRole("combobox", { name: "Rule for Email" })).toBeDisabled();
   });
 
+  it("SW-067 invalidates a completed preview after same-run authority changes", async () => {
+    const original = run();
+    // Each request needs its own unread Response body; reusing a Response
+    // would turn a successful second preview into a consumed-body error.
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify(previewResponse()), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const props = {
+      busy: false, onRun: vi.fn(), onBusy: vi.fn(), onError: vi.fn(),
+      onReview: vi.fn(), onBack: vi.fn(), onContinue: vi.fn(),
+    };
+    const { rerender } = render(<SurvivorshipWorkspace run={original} {...props} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    expect(await screen.findByRole("button", { name: "Apply merge plan" })).toBeInTheDocument();
+
+    const updated = run({
+      conflictSummary: {
+        ...original.conflictSummary, resolved: 1, unresolved: 1,
+      },
+    });
+    rerender(<SurvivorshipWorkspace run={updated} {...props} />);
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+    rerender(<SurvivorshipWorkspace run={original} {...props} />);
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    expect(await screen.findByRole("button", { name: "Apply merge plan" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith("/merge-plan-preview"))).toHaveLength(2);
+  });
+
+  it("SW-067 discards a late same-run preview after conflicting state changes", async () => {
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => { finish = resolve; });
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(response));
+    const original = run();
+    const props = {
+      busy: false, onRun: vi.fn(), onBusy: vi.fn(), onError: vi.fn(),
+      onReview: vi.fn(), onBack: vi.fn(), onContinue: vi.fn(),
+    };
+    const { rerender } = render(<SurvivorshipWorkspace run={original} {...props} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    rerender(<SurvivorshipWorkspace run={run({
+      conflictSummary: { ...original.conflictSummary, resolved: 1, unresolved: 1 },
+    })} {...props} />);
+    await act(async () => {
+      finish(new Response(JSON.stringify(previewResponse()), { status: 200 }));
+      await response;
+    });
+    expect(screen.queryByRole("heading", { name: "Merge plan preview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+  });
+
+  it("SW-067 rejects an in-flight apply after a same-run decision changes", async () => {
+    let complete!: (response: Response) => void;
+    const delayedApply = new Promise<Response>((resolve) => { complete = resolve; });
+    vi.stubGlobal("fetch", vi.fn((input: string | URL | Request) =>
+      String(input).endsWith("preview")
+        ? Promise.resolve(new Response(JSON.stringify(previewResponse())))
+        : delayedApply));
+    const initial = run();
+    const onRun = vi.fn();
+    const props = {
+      busy: false, onRun, onBusy: vi.fn(), onError: vi.fn(),
+      onReview: vi.fn(), onBack: vi.fn(), onContinue: vi.fn(),
+    };
+    const { rerender } = render(<SurvivorshipWorkspace run={initial} {...props} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply merge plan" }));
+    rerender(<SurvivorshipWorkspace run={run({
+      conflictSummary: { ...initial.conflictSummary, resolved: 1, unresolved: 1 },
+    })} {...props} />);
+    await act(async () => {
+      complete(new Response(JSON.stringify({
+        run: run({
+          conflictSummary: { ...initial.conflictSummary, resolved: 2, unresolved: 0 },
+        }),
+        appliedCount: 2,
+      })));
+      await delayedApply;
+    });
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Apply merge plan" })).not.toBeInTheDocument();
+  });
+
   it("does not replace the active run when an old merge-plan apply finishes late", async () => {
     let resolveApply!: (response: Response) => void;
     const pendingApply = new Promise<Response>((resolve) => { resolveApply = resolve; });
