@@ -17,7 +17,10 @@ from samewise_matcher.address_location_probe import (
     generate_address_location_candidates,
 )
 from samewise_matcher.address_rescue_decision_audit import _decision_metrics
-from samewise_matcher.assignment_graph_audit import inspect_assignment_graph
+from samewise_matcher.assignment_graph_audit import (
+    enforce_assignment_graph_invariants,
+    inspect_assignment_graph,
+)
 from samewise_matcher.candidate_engine import CandidateEngineConfig, generate_candidates
 from samewise_matcher.conjunctive_geography_probe import (
     generate_conjunctive_address_candidates,
@@ -195,12 +198,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", type=int, nargs="+", default=[1000])
     parser.add_argument("--seeds", type=int, nargs="+", default=[7201, 7301])
+    parser.add_argument("--enforce-graph-gates", action="store_true")
     args = parser.parse_args()
     for size in args.sizes:
         for seed in args.seeds:
-            print(json.dumps(
-                run_multistate_decision_audit(size, seed=seed), sort_keys=True,
-            ), flush=True)
+            report = run_multistate_decision_audit(size, seed=seed)
+            if args.enforce_graph_gates:
+                for graph in report["assignmentGraph"].values():
+                    enforce_assignment_graph_invariants(graph)
+            print(json.dumps(report, sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":
