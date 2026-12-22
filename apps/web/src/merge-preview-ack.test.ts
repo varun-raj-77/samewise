@@ -90,7 +90,10 @@ describe("SW-067 merge preview acknowledgement integrity", () => {
     { name: "false keep-both count", change: (p: MergePlanPreview) => {
       p.preservedBoth += 1;
     } },
-    { name: "negative unconfigured impact", change: (p: MergePlanPreview) => {
+    { name: "underreported configured unresolved impact", change: (p: MergePlanPreview) => {
+      p.fields[0]!.willHandle = 0;
+      p.fields[0]!.willRemain = 1;
+      p.willHandle = 1;
       p.willRemain = 0;
     } },
     { name: "excess covered differences", change: (p: MergePlanPreview) => {
