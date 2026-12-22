@@ -23,7 +23,10 @@ from samewise_matcher.conjunctive_geography_probe import (
     generate_conjunctive_address_candidates,
 )
 from samewise_matcher.multistate_candidate_fixture import (
-    A_HEADERS, B_HEADERS, FIXTURE_VERSION, generate_multistate_fixture,
+    A_HEADERS,
+    B_HEADERS,
+    FIXTURE_VERSION,
+    generate_multistate_fixture,
 )
 
 BENCHMARK_VERSION = "sw-072-multistate-candidate-benchmark-v0.1.0"
