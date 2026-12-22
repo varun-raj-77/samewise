@@ -118,7 +118,7 @@ async function parseSuggestionResponse(response: Response, runId: string, run: R
     throw new Error(payload?.error?.message ?? "AI suggestions unavailable. You can continue mapping columns manually.");
   }
   const result = MappingSuggestionResponseSchema.parse(await response.json());
-  if (result.proposal.runId !== runId || run?.runId !== runId) {
+  if (result.proposal.runId !== runId || !run || run.runId !== runId) {
     throw new Error("The recommendations did not match this reconciliation. Refresh them or continue mapping manually.");
   }
   validateSemanticProposalScope(run, result);
