@@ -64,6 +64,20 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
   if (runScope.current.snapshotKey !== snapshotKey) {
     runScope.current = { runId: run.runId, snapshotKey };
   }
+  const previousScope = useRef(runScope.current);
+  const pendingBusyScope = useRef<object | null>(null);
+  // When this SAME run changes externally, a discarded request must not keep
+  // the workspace globally busy forever. A distinct run switch is different:
+  // never clear a newer reconciliation's busy state on behalf of an old one.
+  useEffect(() => {
+    const before = previousScope.current;
+    previousScope.current = runScope.current;
+    if (before.runId === run.runId && before !== runScope.current
+      && pendingBusyScope.current === before) {
+      pendingBusyScope.current = null;
+      onBusy(false);
+    }
+  }, [snapshotKey, run.runId, onBusy]);
   const preview = previewState?.generation === previewGeneration.current
     && previewState.scope === runScope.current
     && previewState.data.runId === run.runId ? previewState.data : null;
@@ -153,6 +167,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
     if (kind === "apply" && (!preview || previewState?.generation !== previewGeneration.current)) return;
     const generation = kind === "preview" ? ++previewGeneration.current : previewGeneration.current;
     const requestScope = runScope.current;
+    pendingBusyScope.current = requestScope;
     onBusy(true); onError(null);
     try {
       const response = await fetch(`/api/runs/${encodeURIComponent(run.runId)}/merge-plan-${kind}`, {
@@ -181,11 +196,17 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         invalidatePreview();
         onError(error instanceof Error ? error.message : "Merge plan request failed.");
       }
-    } finally { if (runScope.current === requestScope) onBusy(false); }
+    } finally {
+      if (runScope.current === requestScope && pendingBusyScope.current === requestScope) {
+        pendingBusyScope.current = null;
+        onBusy(false);
+      }
+    }
   }
 
   async function resolve(conflictId: string, action: "use_a" | "use_b" | "keep_both", replace = false) {
     const requestScope = runScope.current;
+    pendingBusyScope.current = requestScope;
     onBusy(true); onError(null); invalidatePreview();
     try {
       const response = await fetch(`/api/runs/${run.runId}/conflicts/${conflictId}/resolutions`, {
@@ -198,11 +219,17 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
       onRun(updated);
       setAnnouncement("Manual value decision recorded.");
     } catch (error) { if (runScope.current === requestScope) onError(error instanceof Error ? error.message : "Value decision failed."); }
-    finally { if (runScope.current === requestScope) onBusy(false); }
+    finally {
+      if (runScope.current === requestScope && pendingBusyScope.current === requestScope) {
+        pendingBusyScope.current = null;
+        onBusy(false);
+      }
+    }
   }
 
   async function clear(conflictId: string) {
     const requestScope = runScope.current;
+    pendingBusyScope.current = requestScope;
     onBusy(true); onError(null); invalidatePreview();
     try {
       const response = await fetch(`/api/runs/${run.runId}/conflicts/${conflictId}/resolution`, { method: "DELETE" });
@@ -213,7 +240,12 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
       onRun(updated);
       setAnnouncement("Value decision cleared.");
     } catch (error) { if (runScope.current === requestScope) onError(error instanceof Error ? error.message : "Could not clear the value decision."); }
-    finally { if (runScope.current === requestScope) onBusy(false); }
+    finally {
+      if (runScope.current === requestScope && pendingBusyScope.current === requestScope) {
+        pendingBusyScope.current = null;
+        onBusy(false);
+      }
+    }
   }
 
   if (unresolvedIdentity > 0) return <EmptyResolutionState title="Identity review isn't finished" description={`${unresolvedIdentity} possible match${unresolvedIdentity === 1 ? "" : "es"} still need${unresolvedIdentity === 1 ? "s" : ""} a Same entity or Different entities decision before merge values can be resolved.`} action="Go to Review matches" onAction={onReview} onBack={onBack} />;
