@@ -3,6 +3,7 @@ import type { RunSummary } from "@samewise/contracts";
 import { validateMatchResultAcknowledgement } from "./match-result-ack.js";
 
 function canonicalJson(value: unknown): string {
+  if (value === undefined) return "undefined";
   if (Array.isArray(value)) {
     return `[${value.map(canonicalJson).join(",")}]`;
   }
@@ -26,7 +27,9 @@ export function validateReviewMutationAcknowledgement(
   try {
     validateMatchResultAcknowledgement(previous, returned);
   } catch {
-    throw new Error("Review acknowledgement did not match the current reconciliation evidence.");
+    throw new Error(
+      "Review acknowledgement did not match the current reconciliation evidence.",
+    );
   }
 
   if (previous.matcherVersion !== returned.matcherVersion
