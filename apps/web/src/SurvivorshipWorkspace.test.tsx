@@ -139,9 +139,10 @@ describe("merge plan workspace", () => {
 
   it("SW-067 invalidates a completed preview after same-run authority changes", async () => {
     const original = run();
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(previewResponse()), { status: 200 }),
-    );
+    // Each request needs its own unread Response body; reusing a Response
+    // would turn a successful second preview into a consumed-body error.
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify(previewResponse()), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const props = {
       busy: false, onRun: vi.fn(), onBusy: vi.fn(), onError: vi.fn(),
