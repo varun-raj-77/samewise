@@ -23,6 +23,14 @@ The 14-case catalog combines the 12 independently hand-authored SW-054 scenarios
 - **Missing-state true match:** requiring all geography fields **loses** an otherwise plausible true candidate when Dataset B lacks the mapped state. This is a real recall cost, not a reason to silently weaken the safety policy.
 - **Shared buildings:** even complete geographic agreement may connect different tenants. It is *never sufficient proof of identity* and must not automatically grant auto-match eligibility.
 
+## One-geography scale compatibility
+
+A separate deterministic 1K/10K-per-side benchmark compares the original address probe with the new conjunction under an **unchanged confirmed plan containing just one geography mapping**. In that case, all-versus-any should admit the *exact same pairs*, not just a similar candidate count. The benchmark asserts byte-for-byte-equivalent pair sets in memory and emits the synthetic fixture SHA-256, pair count, admitted known truth, and per-stage measured runtime. These timings are environment observations, not promised performance.
+
+Run: `uv run --project services/matcher python -m samewise_matcher.conjunctive_geography_benchmark --sizes 1000 10000`.
+
+The single-geography fixture cannot establish how much recall would change with additional real-world geographic fields, so the 14-case two-geography adversarial catalog remains a separate gate.
+
 ## Verification
 
 - Unit/ground-truth tests: state disagreement, same-state legitimate rebrand, missing geography, one-geography compatibility, record/mapping order, source row uniqueness and whole-bucket caps.
