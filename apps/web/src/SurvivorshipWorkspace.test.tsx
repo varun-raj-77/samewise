@@ -257,6 +257,43 @@ describe("merge plan workspace", () => {
     expect(await screen.findByText("A from run-2")).toBeInTheDocument();
   });
 
+  it.each(["foreign-source", "changed-mapping", "changed-matcher"] as const)(
+    "SW-066 rejects %s merge-plan apply acknowledgements", async (scenario) => {
+      const onRun = vi.fn();
+      const onError = vi.fn();
+      const current = run();
+      const altered = scenario === "foreign-source"
+        ? run({ datasets: { ...current.datasets, B: {
+          ...source("B"), sha256: "c".repeat(64),
+        } } })
+        : scenario === "changed-mapping"
+          ? run({ mappings: current.mappings.map((mapping) =>
+            mapping.mappingId === "phone" ? { ...mapping, includeInMerge: false } : mapping) })
+          : run({ matcherProvenance: {
+            ...current.matcherProvenance!,
+            matcherConfig: { frozen: true, unexpectedThreshold: 0.9 },
+          } });
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) =>
+        new Response(JSON.stringify(
+          String(input).endsWith("preview")
+            ? previewResponse()
+            : { run: altered, appliedCount: 1 },
+        ), { status: 200 })));
+      render(<SurvivorshipWorkspace run={current} busy={false} onRun={onRun}
+        onBusy={vi.fn()} onError={onError} onReview={vi.fn()}
+        onBack={vi.fn()} onContinue={vi.fn()} />);
+      fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+        target: { value: "prefer_non_null" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Apply merge plan" }));
+      await waitFor(() => expect(onError).toHaveBeenCalledWith(
+        "Field-resolution acknowledgement did not match the current reconciliation evidence.",
+      ));
+      expect(onRun).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects an apply response from another run without replacing the authoritative state", async () => {
     const onRun = vi.fn();
     const onError = vi.fn();
