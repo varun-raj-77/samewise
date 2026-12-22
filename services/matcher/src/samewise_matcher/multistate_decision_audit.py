@@ -30,7 +30,10 @@ from samewise_matcher.explainable_matcher import (
     score_generated_candidates,
 )
 from samewise_matcher.multistate_candidate_fixture import (
-    A_HEADERS, B_HEADERS, FIXTURE_VERSION, generate_multistate_fixture,
+    A_HEADERS,
+    B_HEADERS,
+    FIXTURE_VERSION,
+    generate_multistate_fixture,
 )
 from samewise_matcher.workflow_models import BlockingEvidenceView, MatcherResult
 
