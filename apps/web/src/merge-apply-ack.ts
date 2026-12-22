@@ -16,7 +16,7 @@ export function verifyMergePlanApplyAcknowledgement(
   claimedCount: unknown,
   returnedPreview: unknown,
 ): number {
-  const fail = () => {
+  const fail = (): never => {
     throw new Error("Merge-plan apply did not confirm the reviewed policy and impact.");
   };
 
