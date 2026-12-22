@@ -4,8 +4,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunSummary } from "@samewise/contracts";
 import { SurvivorshipWorkspace } from "./SurvivorshipWorkspace.js";
 
+function source(side: "A" | "B"): NonNullable<RunSummary["datasets"]["A"]> {
+  return {
+    contractVersion: "1.0.0",
+    datasetId: `dataset-${side}`,
+    side,
+    originalFilename: `${side.toLowerCase()}.csv`,
+    sha256: (side === "A" ? "a" : "b").repeat(64),
+    rowCount: 1,
+    columns: [{
+      name: "name", inferredType: "string", nullCount: 0, nullRate: 0,
+      distinctCount: 1, distinctRate: 1, samples: ["Example"],
+    }],
+  };
+}
+
 function run(overrides: Partial<RunSummary> = {}): RunSummary {
-  return { contractVersion: "1.0.0", projectionVersion: "1.0.0", runId: "run-1", stage: "resolution", datasets: {}, mappings: [
+  return { contractVersion: "1.0.0", projectionVersion: "1.0.0", runId: "run-1", stage: "resolution", datasets: { A: source("A"), B: source("B") }, mappings: [
     { mappingId: "name", label: "Name", aColumn: "name", bColumn: "name", useForMatching: true, includeInMerge: false, normalizer: "text" },
     { mappingId: "phone", label: "Phone", aColumn: "phone", bColumn: "phone", useForMatching: false, includeInMerge: true, normalizer: "phone" },
     { mappingId: "email", label: "Email", aColumn: "email", bColumn: "email", useForMatching: false, includeInMerge: true, normalizer: "email" },
