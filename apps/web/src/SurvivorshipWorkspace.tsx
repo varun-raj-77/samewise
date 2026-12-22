@@ -126,6 +126,9 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
   function invalidatePreview() {
     previewGeneration.current += 1;
     setPreviewState(null);
+    // Changing a local rule invalidates the preview even without a server
+    // snapshot transition; the old live-region claim must expire too.
+    setAnnouncementState((current) => current?.previewScope ? null : current);
   }
 
   useEffect(() => {
