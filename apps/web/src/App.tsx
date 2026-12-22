@@ -19,6 +19,7 @@ import { EvaluationWorkspace } from "./EvaluationWorkspace.js";
 import { ExportVerifierWorkspace } from "./ExportVerifierWorkspace.js";
 import { validateMappingSaveAcknowledgement } from "./mapping-save-ack.js";
 import { validateMatchResultAcknowledgement } from "./match-result-ack.js";
+import { validateReviewMutationAcknowledgement } from "./review-mutation-ack.js";
 import "./survivorship-workspace.css";
 
 type Screen = "upload" | "profile" | "mapping" | "results" | "review" | "resolution" | "export" | "evaluation";
@@ -541,15 +542,20 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
   // A 409 means another action may have changed the run. Reload the
   // authoritative projection but never silently retry a human decision.
   async function parseReviewMutation(response: Response): Promise<RunSummary> {
-    if (response.status === 409 && run) {
+    const expected = run;
+    if (!expected) throw new Error("Review has no active reconciliation.");
+    if (response.status === 409) {
       try {
-        const fresh = await parseRun(await fetch(`/api/runs/${encodeURIComponent(run.runId)}`));
+        const fresh = await parseRun(await fetch(`/api/runs/${encodeURIComponent(expected.runId)}`));
+        validateReviewMutationAcknowledgement(expected, fresh);
         setRun(fresh);
       } catch {
-        // Preserve the original mutation error; the user can retry a refresh.
+        // Keep the original conflict. Never adopt foreign or rematched evidence.
       }
     }
-    return parseRun(response);
+    const acknowledged = await parseRun(response);
+    validateReviewMutationAcknowledgement(expected, acknowledged);
+    return acknowledged;
   }
 
   function review(candidateId: string) { setSelectedCandidateId(candidateId); setScreen("review"); }
@@ -570,10 +576,16 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     return action(async () => {
       const response = await fetch(`/api/runs/${run.runId}/review-groups/${encodeURIComponent(groupId)}/decisions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, confirmed: true }) });
       if (response.status === 409) {
-        try { setRun(await parseRun(await fetch(`/api/runs/${encodeURIComponent(run.runId)}`))); } catch { /* Retain the original conflict error. */ }
+        try {
+          const fresh = await parseRun(await fetch(`/api/runs/${encodeURIComponent(run.runId)}`));
+          validateReviewMutationAcknowledgement(run, fresh);
+          setRun(fresh);
+        } catch { /* Preserve the original conflict and avoid foreign readbacks. */ }
       }
       if (!response.ok) { const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null; throw new Error(payload?.error?.message ?? "The batch decision could not be applied."); }
-      return BatchIdentityDecisionResponseSchema.parse(await response.json()).run;
+      const acknowledged = BatchIdentityDecisionResponseSchema.parse(await response.json()).run;
+      validateReviewMutationAcknowledgement(run, acknowledged);
+      return acknowledged;
     });
   }
   async function downloadExport(kind: "reconciliation" | "trusted" | "manifest") {
