@@ -17,6 +17,7 @@ import { ResultsWorkspace } from "./ResultsWorkspace.js";
 import { SurvivorshipWorkspace } from "./SurvivorshipWorkspace.js";
 import { EvaluationWorkspace } from "./EvaluationWorkspace.js";
 import { ExportVerifierWorkspace } from "./ExportVerifierWorkspace.js";
+import { validateMappingSaveAcknowledgement } from "./mapping-save-ack.js";
 import "./survivorship-workspace.css";
 
 type Screen = "upload" | "profile" | "mapping" | "results" | "review" | "resolution" | "export" | "evaluation";
@@ -512,17 +513,21 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     matchInFlight.current = true;
     setConfirmRematch(false);
     const runId = encodeURIComponent(run.runId);
+    // Freeze the exact plan being submitted. A newer local edit must not
+    // silently become part of the acknowledged plan during an async save.
+    const submittedMappings = draftMappings.map((mapping) => ({ ...mapping }));
+    const submittedMappingKey = mappingDraftKey(submittedMappings);
     try {
       await action(async () => {
-        const mapped = await parseRun(await fetch(`/api/runs/${runId}/mappings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mappings: draftMappings }) }));
-        if (mapped.runId !== run.runId) throw new Error("Saved mappings did not match this reconciliation.");
+        const mapped = await parseRun(await fetch(`/api/runs/${runId}/mappings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mappings: submittedMappings }) }));
+        validateMappingSaveAcknowledgement(run, mapped, submittedMappings);
         // A successful mapping replacement has already cleared the old result,
         // even if the following match request fails.
         setRun(mapped);
         adoptConfirmedMappings(mapped.mappings);
         // Normalize only the draft that was actually sent. Typing while the
         // acknowledgement is pending must keep the newer draft unsaved.
-        setDraftMappings((current) => mappingDraftKey(current) === currentMappingKey ? mapped.mappings : current);
+        setDraftMappings((current) => mappingDraftKey(current) === submittedMappingKey ? mapped.mappings : current);
         const result = await requestMatchResult(mapped);
         if (result.runId !== run.runId) throw new Error("Match results did not match this reconciliation.");
         return result;
