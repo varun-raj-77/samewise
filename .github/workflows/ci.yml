@@ -102,6 +102,11 @@ jobs:
       - name: SW-071 one-geography 1K/10K candidate equivalence
         run: uv run --project services/matcher python -m samewise_matcher.conjunctive_geography_benchmark --sizes 1000 10000
 
+      - name: SW-072 incomplete-overlap multistate 1K/10K candidate benchmark
+        run: |
+          uv run --project services/matcher python -m samewise_matcher.multistate_candidate_benchmark --sizes 1000 10000 --seed 7201
+          uv run --project services/matcher python -m samewise_matcher.multistate_candidate_benchmark --sizes 1000 --seed 7301
+
       - name: Build production web app
         run: pnpm --filter @samewise/web build
 
