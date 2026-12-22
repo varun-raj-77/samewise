@@ -96,6 +96,9 @@ jobs:
       - name: SW-054 independent address identity adversarial audit
         run: uv run --project services/matcher python -m samewise_matcher.address_adversarial
 
+      - name: SW-071 evaluate conjunctive city and state address blocking
+        run: uv run --project services/matcher python -m samewise_matcher.conjunctive_geography_audit
+
       - name: Build production web app
         run: pnpm --filter @samewise/web build
 
