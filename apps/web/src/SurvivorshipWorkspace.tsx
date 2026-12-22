@@ -4,6 +4,7 @@ import {
 } from "@samewise/contracts";
 import { useEffect, useRef, useState } from "react";
 import { validateSurvivorshipMutationAcknowledgement } from "./survivorship-mutation-ack.js";
+import { validateMergePreviewAcknowledgement } from "./merge-preview-ack.js";
 
 interface Props {
   run: RunSummary; busy: boolean; onRun: (run: RunSummary) => void; onBusy: (busy: boolean) => void;
@@ -149,6 +150,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         const value = MergePlanPreviewSchema.parse(await response.json());
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
         if (value.runId !== run.runId) throw new Error("Merge preview did not match the active reconciliation.");
+        validateMergePreviewAcknowledgement(run, configured, value);
         setPreviewState({ generation, data: value });
         setAnnouncement(`Merge plan preview: ${value.willHandle} will be handled; ${value.willRemain} will remain unresolved.`);
       } else {
