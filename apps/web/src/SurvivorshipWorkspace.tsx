@@ -5,6 +5,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { validateSurvivorshipMutationAcknowledgement } from "./survivorship-mutation-ack.js";
 import { validateMergePreviewAcknowledgement } from "./merge-preview-ack.js";
+import { verifyMergePlanApplyAcknowledgement } from "./merge-apply-ack.js";
 
 interface Props {
   run: RunSummary; busy: boolean; onRun: (run: RunSummary) => void; onBusy: (busy: boolean) => void;
@@ -154,14 +155,19 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         setPreviewState({ generation, data: value });
         setAnnouncement(`Merge plan preview: ${value.willHandle} will be handled; ${value.willRemain} will remain unresolved.`);
       } else {
-        const value = await response.json() as { run: unknown; appliedCount: number };
+        const value = await response.json() as {
+          run: unknown; appliedCount: unknown; preview: unknown;
+        };
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
         const updated = RunSummarySchema.parse(value.run);
         if (updated.runId !== run.runId) throw new Error("Merge plan response did not match the active reconciliation.");
         validateSurvivorshipMutationAcknowledgement(run, updated);
+        const appliedCount = verifyMergePlanApplyAcknowledgement(
+          preview!, configured, updated, value.appliedCount, value.preview,
+        );
         onRun(updated);
         invalidatePreview();
-        setAnnouncement(`Merge plan applied to ${value.appliedCount} differences.`);
+        setAnnouncement(`Merge plan applied to ${appliedCount} differences.`);
       }
     } catch (error) {
       if (runScope.current === requestScope && generation === previewGeneration.current) {
