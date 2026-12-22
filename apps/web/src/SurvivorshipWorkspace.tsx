@@ -81,15 +81,19 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
   const preview = previewState?.generation === previewGeneration.current
     && previewState.scope === runScope.current
     && previewState.data.runId === run.runId ? previewState.data : null;
-  // Announcements are evidence too: a preview or successful mutation message
-  // must not outlive the authoritative snapshot it actually described.
+  // A preview announcement describes one precise authoritative snapshot.
+  // Successful mutation feedback is still shown after onRun updates the state.
   const [announcementState, setAnnouncementState] = useState<{
-    scope: object; text: string;
+    previewScope: object | null; text: string;
   } | null>(null);
-  const announcement = announcementState?.scope === runScope.current
+  const announcement = announcementState
+    && (announcementState.previewScope === null
+      || announcementState.previewScope === runScope.current)
     ? announcementState.text : "";
-  function announce(text: string) {
-    setAnnouncementState({ scope: runScope.current, text });
+  function announce(text: string, previewOnly = false) {
+    setAnnouncementState({
+      previewScope: previewOnly ? runScope.current : null, text,
+    });
   }
   const [pagination, setPagination] = useState({ runId: run.runId, offset: 0, resolvedOffset: 0 });
   const offset = pagination.runId === run.runId ? pagination.offset : 0;
@@ -189,7 +193,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
         if (value.runId !== run.runId) throw new Error("Merge preview did not match the active reconciliation.");
         setPreviewState({ generation, scope: requestScope, data: value });
-        announce(`Merge plan preview: ${value.willHandle} will be handled; ${value.willRemain} will remain unresolved.`);
+        announce(`Merge plan preview: ${value.willHandle} will be handled; ${value.willRemain} will remain unresolved.`, true);
       } else {
         const value = await response.json() as { run: unknown; appliedCount: number };
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
