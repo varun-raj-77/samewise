@@ -38,6 +38,9 @@ from samewise_matcher.multistate_candidate_fixture import (
     FIXTURE_VERSION,
     generate_multistate_fixture,
 )
+from samewise_matcher.stratified_matcher_audit import (
+    inspect_matcher_truth_strata,
+)
 from samewise_matcher.workflow_models import BlockingEvidenceView, MatcherResult
 
 AUDIT_VERSION = "sw-073-multistate-decision-audit-v0.1.0"
@@ -184,6 +187,21 @@ def run_multistate_decision_audit(
             "baseline": inspect_assignment_graph(base_result.candidates),
             "anyGeography": inspect_assignment_graph(any_result.candidates),
             "allGeographies": inspect_assignment_graph(all_result.candidates),
+        },
+        "matcherStrata": {
+            "baseline": inspect_matcher_truth_strata(
+                fixture.truth_strata, baseline_pairs, base_result,
+            ),
+            "anyGeography": inspect_matcher_truth_strata(
+                fixture.truth_strata,
+                baseline_pairs | any_probe.candidate_pairs,
+                any_result,
+            ),
+            "allGeographies": inspect_matcher_truth_strata(
+                fixture.truth_strata,
+                baseline_pairs | all_probe.candidate_pairs,
+                all_result,
+            ),
         },
         "scenarios": outcomes,
         "scoringSeconds": scoring_seconds,

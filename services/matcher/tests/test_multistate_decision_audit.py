@@ -37,6 +37,35 @@ def test_1k_audits_baseline_or_and_without_changing_decisions(seed: int) -> None
             graph["sharedTopBEntities"]
         )
 
+    for key, outcome in (
+        ("baseline", report["baseline"]),
+        ("anyGeography", report["scenarios"]["anyGeography"]),
+        ("allGeographies", report["scenarios"]["allGeographies"]),
+    ):
+        strata = report["matcherStrata"][key]
+        assert strata["knownTruePairs"] == report["knownTruePairs"]
+        assert strata["generatedTruePairs"] == outcome["generatedTruePairs"]
+        assert strata["visibleTruePairs"] == outcome["displayedTruePairs"]
+        assert strata["correctAutomaticPairs"] == outcome[
+            "correctAutoMatchedPairs"
+        ]
+        assert strata["wrongAutomaticPairs"] == outcome[
+            "incorrectAutoMatchedPairs"
+        ]
+        assert sum(strata["wrongAutomaticPairCategories"].values()) == (
+            strata["wrongAutomaticPairs"]
+        )
+        for family in strata["strata"].values():
+            assert family["generatedTruePairs"] >= family["visibleTruePairs"]
+            assert family["visibleTruePairs"] >= (
+                family["correctAutomaticTruePairs"]
+            )
+            assert family["knownTruePairs"] >= family["generatedTruePairs"]
+            assert (
+                family["truePairsMissedByGeneration"]
+                + family["generatedTruePairs"]
+            ) == family["knownTruePairs"]
+
     baseline = report["baseline"]
     assert baseline["correctAutoMatchedPairs"] + baseline[
         "incorrectAutoMatchedPairs"
