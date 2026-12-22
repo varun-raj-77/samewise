@@ -94,6 +94,7 @@ describe("merge plan workspace", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("button", { name: "Continue to Export" })).toBeInTheDocument();
     expect(screen.getByText("All merge differences have an explicit outcome.")).toBeInTheDocument();
+    expect(screen.getByText("Merge plan applied to 2 differences.")).toBeInTheDocument();
   });
 
   it("does not resurrect an obsolete preview that completes after a rule edit", async () => {
