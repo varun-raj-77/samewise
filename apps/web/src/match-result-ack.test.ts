@@ -52,6 +52,33 @@ describe("SW-064 match-result acknowledgement integrity", () => {
     }
   });
 
+  it("allows property reordering but rejects field-order and role changes", () => {
+    const reorderedProperties = {
+      includeInMerge: true,
+      useForMatching: true,
+      semanticFamily: "name_or_title" as const,
+      normalizer: "text" as const,
+      bColumn: "supplier",
+      aColumn: "company",
+      label: "Organization name",
+      mappingId: "name",
+    };
+    expect(() => validateMatchResultAcknowledgement(
+      run(), result({ mappings: [reorderedProperties, fields[1]] }),
+    )).not.toThrow();
+
+    for (const mappings of [
+      [fields[1], fields[0]],
+      [{ ...fields[0], includeInMerge: false }, fields[1]],
+      [{ ...fields[0], semanticFamily: "unknown" }, fields[1]],
+      [fields[0]],
+    ]) {
+      expect(() => validateMatchResultAcknowledgement(
+        run(), result({ mappings }),
+      )).toThrow(/saved matching setup/);
+    }
+  });
+
   it.each([
     { name: "foreign run", overrides: { runId: "run-2" }, error: /reconciliation/ },
     {
