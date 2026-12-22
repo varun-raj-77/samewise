@@ -8,6 +8,7 @@
 - [Deployment](deployment.md): constrained public demo topology.
 - [Demo storyboard](demo.md): a one-minute product walkthrough.
 - [SW-062 unsaved local work](sw-062-unsaved-local-work.md): protect unsaved setup edits and selected CSVs with truthful browser warnings.
+- [SW-063 mapping save acknowledgement integrity](sw-063-mapping-save-ack-integrity.md): reject a saved setup response for different sources, mappings or stale results before starting the matcher.
 - [SW-046 review input safety](sw-046-review-input-safety.md): global shortcut ownership and stable review context during pending decisions.
 - [SW-047 results evidence context](sw-047-results-evidence-context.md): reject mismatched result projections and keep displayed evidence scoped to its run and row.
 - [SW-048 merge-plan preview safety](sw-048-survivorship-preview-safety.md): keep displayed previews and Apply responses bound to the current run and draft rules.
