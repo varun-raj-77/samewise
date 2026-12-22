@@ -12,7 +12,7 @@ from samewise_matcher.multistate_candidate_fixture import (
 
 def test_fixture_has_exact_complete_overlap_and_source_only_truth() -> None:
     fixture = generate_multistate_fixture(1000)
-    assert FIXTURE_VERSION.startswith("sw-072-")
+    assert FIXTURE_VERSION.startswith("sw-076-")
     assert len(fixture.a_rows) == len(fixture.b_rows) == 1000
     assert len(fixture.true_pairs) == 600
     assert fixture.corruption_counts["overlap"] == 600
