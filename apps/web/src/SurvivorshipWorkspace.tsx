@@ -3,6 +3,7 @@ import {
   type ConflictPage, type FieldPolicyInput, type MergePlanPreview, type RuleStrategy, type RunSummary,
 } from "@samewise/contracts";
 import { useEffect, useRef, useState } from "react";
+import { validateSurvivorshipMutationAcknowledgement } from "./survivorship-mutation-ack.js";
 
 interface Props {
   run: RunSummary; busy: boolean; onRun: (run: RunSummary) => void; onBusy: (busy: boolean) => void;
@@ -155,6 +156,7 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
         if (runScope.current !== requestScope || generation !== previewGeneration.current) return;
         const updated = RunSummarySchema.parse(value.run);
         if (updated.runId !== run.runId) throw new Error("Merge plan response did not match the active reconciliation.");
+        validateSurvivorshipMutationAcknowledgement(run, updated);
         onRun(updated);
         invalidatePreview();
         setAnnouncement(`Merge plan applied to ${value.appliedCount} differences.`);
@@ -176,7 +178,8 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
       });
       if (!response.ok) throw await apiError(response);
       const updated = RunSummarySchema.parse(await response.json());
-      if (runScope.current !== requestScope || updated.runId !== run.runId) return;
+      if (runScope.current !== requestScope) return;
+      validateSurvivorshipMutationAcknowledgement(run, updated);
       onRun(updated);
       setAnnouncement("Manual value decision recorded.");
     } catch (error) { if (runScope.current === requestScope) onError(error instanceof Error ? error.message : "Value decision failed."); }
@@ -190,7 +193,8 @@ export function SurvivorshipWorkspace({ run, busy, onRun, onBusy, onError, onRev
       const response = await fetch(`/api/runs/${run.runId}/conflicts/${conflictId}/resolution`, { method: "DELETE" });
       if (!response.ok) throw await apiError(response);
       const updated = RunSummarySchema.parse(await response.json());
-      if (runScope.current !== requestScope || updated.runId !== run.runId) return;
+      if (runScope.current !== requestScope) return;
+      validateSurvivorshipMutationAcknowledgement(run, updated);
       onRun(updated);
       setAnnouncement("Value decision cleared.");
     } catch (error) { if (runScope.current === requestScope) onError(error instanceof Error ? error.message : "Could not clear the value decision."); }
