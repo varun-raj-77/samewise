@@ -1311,6 +1311,58 @@ describe("Samewise vertical slice", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    "foreign proposal",
+    "changed accepted role",
+    "changed previous manual setup",
+    "missing accepted persistence",
+    "extra unrelated mapping",
+  ] as const)("SW-070 rejects $scenario after a semantic acceptance", async (scenario) => {
+    const acceptedMapping = {
+      ...mapping, mappingId: "mapping-suggestion-1", label: "name",
+      includeInMerge: true, semanticFamily: "name_or_title" as const,
+    };
+    const returnedProposal = proposal({
+      status: "accepted", finalMapping: acceptedMapping,
+    });
+    const confirmed = [comparison, acceptedMapping];
+    if (scenario === "foreign proposal") returnedProposal.proposalId = "other";
+    if (scenario === "changed accepted role") {
+      const altered = { ...acceptedMapping, useForMatching: false };
+      returnedProposal.suggestions[0]!.finalMapping = altered;
+      confirmed[1] = altered;
+    }
+    if (scenario === "changed previous manual setup") {
+      confirmed[0] = { ...comparison, label: "Unrequested manual edit" };
+    }
+    if (scenario === "missing accepted persistence") confirmed.pop();
+    if (scenario === "extra unrelated mapping") {
+      confirmed.push({
+        ...comparison, mappingId: "unrelated-mapping", bColumn: "organization",
+      });
+    }
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(
+        suggestionResponse(proposal(), [comparison]),
+      )))
+      .mockResolvedValueOnce(new Response(JSON.stringify(
+        suggestionResponse(returnedProposal, confirmed),
+      )));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App initialRun={runView({
+      stage: "mapping", mappings: [comparison],
+    })} initialScreen="mapping" />);
+    fireEvent.click(screen.getByRole("button", { name: "Get recommended setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use recommended setup" }));
+    expect(await screen.findByText(
+      /Accepted recommendation did not match the confirmed field choice/,
+    )).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Mapping label")).toHaveLength(1);
+    expect(screen.getByLabelText("Mapping label")).toHaveValue("Status");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps manual setup available without accepting a recommendation", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(suggestionResponse()), { status: 201, headers: { "Content-Type": "application/json" } })));
     render(<App initialRun={runView({ mappings: [] })} initialScreen="mapping" />);
