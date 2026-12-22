@@ -11,7 +11,7 @@ import json
 import random
 from dataclasses import dataclass
 
-FIXTURE_VERSION = "sw-076-stratified-multistate-heldout-v0.2.0"
+FIXTURE_VERSION = "sw-078-mixed-source-only-heldout-v0.3.0"
 
 A_HEADERS = ["id", "organization", "street", "city", "state"]
 B_HEADERS = ["id", "company", "address", "locality", "region"]
@@ -65,6 +65,7 @@ def generate_multistate_fixture(
     rng = random.Random(seed)
     overlap = rows_per_side * 3 // 5
     source_only = rows_per_side - overlap
+    one_sided_count = source_only // 10
     ids = list(range(rows_per_side))
     rng.shuffle(ids)
     a_rows: list[dict[str, str]] = []
@@ -77,6 +78,8 @@ def generate_multistate_fixture(
         "changedStateTrue": 0, "movedTrue": 0,
         "sourceOnlyDifferentStateSameAddress": source_only // 5,
         "sourceOnlySameStateSameAddress": source_only // 5,
+        "aOnlyAgainstOverlappingB": one_sided_count,
+        "bOnlyAgainstOverlappingA": one_sided_count,
     }
 
     # Overlapping entities: corruption assignment is randomized by seed,
@@ -128,9 +131,15 @@ def generate_multistate_fixture(
             location_change,
         )
 
-    # A-only source entities: location values are valid visible records but
-    # have NO matching B entity. First groups are deliberately cross-state
-    # address collisions; the second group reuses the same city and state.
+    # Snapshot true-overlap rows before adding any source-only records.
+    overlap_a_rows = list(a_rows)
+    overlap_b_rows = [row for row in b_rows if row["region"]]
+    a_to_overlap_start = 2 * (source_only // 5)
+    b_to_overlap_start = a_to_overlap_start + one_sided_count
+
+    # A-only source entities have NO matching B identity. In addition to
+    # A-only/B-only collisions, one group deliberately copies *visible*
+    # B-overlap geography to make a one-sided false candidate.
     a_only_rows: list[dict[str, str]] = []
     for offset in range(source_only):
         i = overlap + offset
@@ -146,6 +155,13 @@ def generate_multistate_fixture(
             "street": _street(site, abbreviated=offset % 2 == 0),
             "city": city, "state": state,
         }
+        if a_to_overlap_start <= offset < b_to_overlap_start:
+            counterpart = overlap_b_rows[
+                (offset - a_to_overlap_start) % len(overlap_b_rows)
+            ]
+            row["street"] = counterpart["address"]
+            row["city"] = counterpart["locality"]
+            row["state"] = counterpart["region"]
         a_rows.append(row)
         a_only_rows.append(row)
 
@@ -159,6 +175,14 @@ def generate_multistate_fixture(
                 else counterpart["state"]
             )
             street = counterpart["street"].replace(" Street", " St")
+        elif b_to_overlap_start <= offset < (
+            b_to_overlap_start + one_sided_count
+        ):
+            counterpart = overlap_a_rows[
+                (offset - b_to_overlap_start) % len(overlap_a_rows)
+            ]
+            city, state = counterpart["city"], counterpart["state"]
+            street = counterpart["street"]
         else:
             city, state = GEO[rng.randrange(len(GEO))]
             street = _street(rows_per_side * 9 + offset, abbreviated=True)
