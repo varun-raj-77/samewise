@@ -18,6 +18,7 @@ import { SurvivorshipWorkspace } from "./SurvivorshipWorkspace.js";
 import { EvaluationWorkspace } from "./EvaluationWorkspace.js";
 import { ExportVerifierWorkspace } from "./ExportVerifierWorkspace.js";
 import { validateMappingSaveAcknowledgement } from "./mapping-save-ack.js";
+import { validateSemanticProposalScope } from "./semantic-proposal-scope.js";
 import { validateMatchResultAcknowledgement } from "./match-result-ack.js";
 import { validateReviewMutationAcknowledgement } from "./review-mutation-ack.js";
 import "./survivorship-workspace.css";
@@ -111,15 +112,16 @@ async function savedSourcePairMatches(run: RunSummary, aFile: File, bFile: File)
   }
 }
 
-async function parseSuggestionResponse(response: Response, runId: string): Promise<MappingSuggestionResponse> {
+async function parseSuggestionResponse(response: Response, runId: string, run: RunSummary | null): Promise<MappingSuggestionResponse> {
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null;
     throw new Error(payload?.error?.message ?? "AI suggestions unavailable. You can continue mapping columns manually.");
   }
   const result = MappingSuggestionResponseSchema.parse(await response.json());
-  if (result.proposal.runId !== runId) {
+  if (result.proposal.runId !== runId || run?.runId !== runId) {
     throw new Error("The recommendations did not match this reconciliation. Refresh them or continue mapping manually.");
   }
+  validateSemanticProposalScope(run, result);
   return result;
 }
 
@@ -463,7 +465,7 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
     await withSuggestionScope(async (runId, isCurrent) => {
       const response = await parseSuggestionResponse(
         await fetch(`/api/runs/${encodeURIComponent(runId)}/mapping-suggestions`, { method: "POST" }),
-        runId,
+        runId, run,
       );
       if (!isCurrent()) return;
       setMappingProposal(response.proposal);
@@ -485,7 +487,7 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
           `/api/runs/${encodeURIComponent(runId)}/mapping-suggestions/${encodeURIComponent(suggestion.suggestionId)}`, {
             method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "accept" }),
           },
-        ), runId);
+        ), runId, run);
         if (!isCurrent()) return;
         adoptConfirmedMappings(latest.confirmedMappings);
         setMappingProposal(latest.proposal);
