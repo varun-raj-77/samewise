@@ -17,6 +17,7 @@ from samewise_matcher.address_location_probe import (
     generate_address_location_candidates,
 )
 from samewise_matcher.address_rescue_decision_audit import _decision_metrics
+from samewise_matcher.assignment_graph_audit import inspect_assignment_graph
 from samewise_matcher.candidate_engine import CandidateEngineConfig, generate_candidates
 from samewise_matcher.conjunctive_geography_probe import (
     generate_conjunctive_address_candidates,
@@ -173,6 +174,11 @@ def run_multistate_decision_audit(
         "matcherVersion": config.matcherVersion,
         "candidateEngineVersion": baseline.engineVersion,
         "baseline": _decision_metrics(base_result, truth, baseline_pairs),
+        "assignmentGraph": {
+            "baseline": inspect_assignment_graph(base_result.candidates),
+            "anyGeography": inspect_assignment_graph(any_result.candidates),
+            "allGeographies": inspect_assignment_graph(all_result.candidates),
+        },
         "scenarios": outcomes,
         "scoringSeconds": scoring_seconds,
         "scope": (
