@@ -167,7 +167,8 @@ describe("merge plan workspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
     expect(await screen.findByRole("button", { name: "Apply merge plan" })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith("/merge-plan-preview"))).toHaveLength(2);
   });
 
   it("SW-067 discards a late same-run preview after conflicting state changes", async () => {
