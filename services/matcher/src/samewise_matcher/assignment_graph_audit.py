@@ -85,3 +85,29 @@ def inspect_assignment_graph(
         "autoBContestedByOtherAAlternatives": len(auto_b_contested),
         "scope": "truth-blind candidate graph, no global assignment made",
     }
+
+
+def enforce_assignment_graph_invariants(
+    report: dict[str, int | str],
+) -> None:
+    """Fail CI if the frozen matcher silently violates rank-1 ownership.
+
+    Shared lower-ranked B alternatives are measured but do not themselves
+    constitute confirmed duplicate identities.
+    """
+
+    required_zero = (
+        "duplicateRankOneARows",
+        "autoBOneToOneViolations",
+        "inconsistentTopCollisionFlags",
+    )
+    if report.get("graphAuditVersion") != GRAPH_AUDIT_VERSION:
+        raise ValueError("Assignment graph audit version mismatch")
+    failures = {
+        key: report.get(key) for key in required_zero
+        if report.get(key) != 0
+    }
+    if failures:
+        raise AssertionError(
+            f"Frozen matcher assignment-graph invariants failed: {failures}"
+        )
