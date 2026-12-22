@@ -20,6 +20,7 @@ from samewise_matcher.conjunctive_geography_probe import (
     generate_conjunctive_address_candidates,
 )
 from samewise_matcher.explainable_matcher import (
+    DecisionRules,
     MatcherConfig,
     build_match_result,
     score_candidate,
@@ -207,6 +208,7 @@ def evaluate_adversarial_scenario(
     *,
     max_bucket_pair_count: int = 100,
     geography_policy: Literal["any", "all"] = "any",
+    auto_match_threshold: float = 0.50,
 ) -> dict[str, object]:
     """Evaluate actual matcher behavior before revealing canonical identities."""
 
@@ -229,7 +231,9 @@ def evaluate_adversarial_scenario(
     added = probe.candidate_pairs - baseline_pairs
     a_by_id = {row["id"]: row for row in a_rows}
     b_by_id = {row["id"]: row for row in b_rows}
-    matcher_config = MatcherConfig()
+    matcher_config = MatcherConfig(
+        decisions=DecisionRules(autoMatchThreshold=auto_match_threshold)
+    )
     baseline_scored = score_generated_candidates(
         baseline.candidates, a_by_id, b_by_id, mappings, matcher_config
     )
@@ -293,6 +297,7 @@ def evaluate_adversarial_scenario(
     return {
         "adversarialVersion": ADVERSARIAL_VERSION,
         "addressGeographyPolicy": geography_policy,
+        "autoMatchThreshold": auto_match_threshold,
         "scenario": scenario.key,
         "description": scenario.description,
         "candidateEngineVersion": baseline.engineVersion,
