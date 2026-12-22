@@ -137,6 +137,34 @@ describe("merge plan workspace", () => {
     expect(screen.getByRole("combobox", { name: "Rule for Email" })).toBeDisabled();
   });
 
+  it("SW-069 hides an outdated preview announcement after same-run state changes", async () => {
+    const initial = run();
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify(previewResponse()))));
+    const props = {
+      busy: false, onRun: vi.fn(), onBusy: vi.fn(), onError: vi.fn(),
+      onReview: vi.fn(), onBack: vi.fn(), onContinue: vi.fn(),
+    };
+    const { rerender } = render(<SurvivorshipWorkspace run={initial} {...props} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Rule for Phone" }), {
+      target: { value: "prefer_non_null" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge plan" }));
+    expect(await screen.findByText(
+      "Merge plan preview: 1 will be handled; 1 will remain unresolved.",
+    )).toBeInTheDocument();
+    rerender(<SurvivorshipWorkspace run={run({
+      conflictSummary: { ...initial.conflictSummary, resolved: 1, unresolved: 1 },
+    })} {...props} />);
+    expect(screen.queryByText(
+      "Merge plan preview: 1 will be handled; 1 will remain unresolved.",
+    )).not.toBeInTheDocument();
+    rerender(<SurvivorshipWorkspace run={initial} {...props} />);
+    expect(screen.queryByText(
+      "Merge plan preview: 1 will be handled; 1 will remain unresolved.",
+    )).not.toBeInTheDocument();
+  });
+
   it("SW-067 invalidates a completed preview after same-run authority changes", async () => {
     const original = run();
     // Each request needs its own unread Response body; reusing a Response
