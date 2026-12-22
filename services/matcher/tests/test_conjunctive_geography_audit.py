@@ -20,6 +20,8 @@ def test_conjunction_removes_state_conflict_without_blaming_product_baseline() -
     assert result["originalCandidatePairs"] == 1
     assert result["conjunctiveCandidatePairs"] == 0
     assert result["falseCandidatesRemoved"] == 1
+    assert result["originalNewWrongAutoMatches"] == 1
+    assert result["conjunctiveNewWrongAutoMatches"] == 0
 
 
 def test_two_confirmed_geographies_preserve_true_rebrand() -> None:
@@ -36,6 +38,9 @@ def test_missing_confirmed_state_proves_real_recall_cost() -> None:
     assert result["originalTrueLinksRetained"] == 1
     assert result["conjunctiveTrueLinksRetained"] == 0
     assert result["trueCandidatesLost"] == 1
+    assert result["originalVisibleTruePairs"] >= result[
+        "conjunctiveVisibleTruePairs"
+    ]
 
 
 def test_catalog_is_deterministic_truth_separated_and_explicitly_synthetic() -> None:
@@ -50,3 +55,18 @@ def test_catalog_is_deterministic_truth_separated_and_explicitly_synthetic() -> 
     for case in first["cases"]:
         assert case["conjunctiveTrueLinksRetained"] <= case["knownTrueLinks"]
         assert case["originalTrueLinksRetained"] <= case["knownTrueLinks"]
+
+
+def test_conjunction_does_not_make_shared_address_autos_safe() -> None:
+    report = catalog()["unrelated_tenant_false_auto"]
+    assert report["confirmedCityAndState"] is False
+    assert report["originalNewWrongAutoMatches"] == 1
+    assert report["conjunctiveNewWrongAutoMatches"] == 1
+    assert report["falseCandidatesRemoved"] == 0
+
+
+def test_true_two_geography_rebrand_survives_actual_matcher_review_policy() -> None:
+    report = catalog()["state_confirmed_true_rebrand"]
+    assert report["knownTrueLinks"] == 1
+    assert report["originalVisibleTruePairs"] == 1
+    assert report["conjunctiveVisibleTruePairs"] == 1
