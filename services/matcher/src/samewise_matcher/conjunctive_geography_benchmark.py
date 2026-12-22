@@ -13,8 +13,8 @@ import time
 from samewise_matcher.address_location_benchmark import (
     A_HEADERS,
     B_HEADERS,
-    generate_address_rescue_fixture,
     confirmed_mappings,
+    generate_address_rescue_fixture,
 )
 from samewise_matcher.address_location_probe import (
     generate_address_location_candidates,
