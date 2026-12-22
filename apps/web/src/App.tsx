@@ -18,6 +18,7 @@ import { SurvivorshipWorkspace } from "./SurvivorshipWorkspace.js";
 import { EvaluationWorkspace } from "./EvaluationWorkspace.js";
 import { ExportVerifierWorkspace } from "./ExportVerifierWorkspace.js";
 import { validateMappingSaveAcknowledgement } from "./mapping-save-ack.js";
+import { validateMatchResultAcknowledgement } from "./match-result-ack.js";
 import "./survivorship-workspace.css";
 
 type Screen = "upload" | "profile" | "mapping" | "results" | "review" | "resolution" | "export" | "evaluation";
@@ -529,7 +530,7 @@ export function App({ initialRun, initialScreen }: AppProps = {}) {
         // acknowledgement is pending must keep the newer draft unsaved.
         setDraftMappings((current) => mappingDraftKey(current) === submittedMappingKey ? mapped.mappings : current);
         const result = await requestMatchResult(mapped);
-        if (result.runId !== run.runId) throw new Error("Match results did not match this reconciliation.");
+        validateMatchResultAcknowledgement(mapped, result);
         return result;
       }, "results");
     } finally {
